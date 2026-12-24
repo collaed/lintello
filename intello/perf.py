@@ -23,6 +23,7 @@ MIN_TOTAL, MIN_BAND = 20, 5
 DROP = 0.15            # a band is degraded when success < baseline - DROP
 FLOOR = 0.5            # ...and never above this threshold floor
 OVERFLOW_MARGIN = 0.95
+LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
 FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
 
 
@@ -140,6 +141,17 @@ class Perf:
         caps = [c for c in caps if c > 0]
         return min(caps) if caps else None
 
+    def latency(self, model: str) -> dict | None:
+        """Recent latency of successful runs (p50/p90 seconds), or None below LAT_MIN_RUNS samples."""
+        with self._db() as c:
+            xs = sorted(r[0] for r in c.execute(
+                "SELECT latency_s FROM runs WHERE model=? AND outcome='ok' AND latency_s IS NOT NULL AND ts>?",
+                (model, self.clock() - LAT_WINDOW_S)))
+        if len(xs) < LAT_MIN_RUNS:
+            return None
+        q = lambda f: xs[min(len(xs) - 1, int(f * len(xs)))]
+        return {"p50_s": round(q(0.5), 2), "p90_s": round(q(0.9), 2), "n": len(xs), "window_h": LAT_WINDOW_S // 3600}
+
     def report(self, model: str) -> dict:
         m = self.reg.models[model]
         bands = self.bands(model)
@@ -151,6 +163,6 @@ class Perf:
         c = self.ceiling(model)
         return {"model": model, "declared_context_window": m.context_window, "learned_ceiling": c,
                 "effective_context": min(m.context_window, c) if c else m.context_window,
-                "latency_degrades_from": slow, "runs_considered": sum(b["n"] for b in bands),
+                "latency_degrades_from": slow, "recent_latency": self.latency(model), "runs_considered": sum(b["n"] for b in bands),
                 "window_days": WINDOW_DAYS, "bands": bands, "by_kind": self.by_kind(model),
                 "confidence": "none" if not bands else ("low" if sum(b["n"] for b in bands) < MIN_TOTAL else "ok")}

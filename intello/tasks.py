@@ -25,6 +25,7 @@ EVENT_NAMES = ("queued", "running", "done", "failed", "expired", "cancelled")
 BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
 PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
+SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
 
 
 def iso(ts):
@@ -586,9 +587,26 @@ class TaskStore:
         elig.sort(key=lambda r: (-round(self.effective_priority(r, now, recent)),
                                  0 if TIERS[cand.model.tier] == self.lowest_tier(r) else 1, r["queued_at"]))
         for r in elig:
-            if self.gate_allows(r, cand, now):
+            if self.gate_allows(r, cand, now) and not self._outpaced(r, cand, now):
                 return r
         return None
+
+    def _outpaced(self, r, cand, now) -> bool:
+        """Interactive tasks only: step aside when this model is currently much slower than another model that
+        could take the task right now. Bounded by SLOW_GRACE_S so a busy fast model cannot starve the task."""
+        if r["mode"] != "interactive" or not self.perf or now - r["queued_at"] >= SLOW_GRACE_S:
+            return False
+        mine = self.perf.latency(cand.model.name)
+        if not mine:
+            return False
+        for other in self.reg.candidates(self.env):
+            if other.model.name == cand.model.name or not self.static_ok(r, other):
+                continue
+            lat = self.perf.latency(other.model.name)
+            if (lat and lat["p50_s"] * SLOW_FACTOR < mine["p50_s"] and mine["p50_s"] - lat["p50_s"] >= SLOW_GAP_S
+                    and self.gate_allows(r, other, now)):
+                return True
+        return False
 
     # ---- observability -------------------------------------------------
     def note_wasted(self, cand, now=None):

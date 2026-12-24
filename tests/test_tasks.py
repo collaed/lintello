@@ -360,6 +360,33 @@ def test_overflow_is_a_hard_cap_and_ceiling_redirects_tasks():
     assert not e2.store.static_ok(e2.store.row(t2["task_id"]), [c for c in e2.reg.candidates(ENV) if c.model.name == "big"][0])
 
 
+def test_interactive_avoids_a_much_slower_model_but_idle_keeps_tier_order():
+    e = Env()
+    for _ in range(6):
+        e.perf.record("tiny", 100, "ok", 20.0, 10)     # lite model is currently slow
+        e.perf.record("big", 100, "ok", 1.0, 10)       # large one is fast
+    assert e.perf.latency("tiny")["p50_s"] == 20.0
+    _, idle = e.submit(mode="idle", key="i")
+    _, hot = e.submit(mode="interactive", key="h")
+    tiny = _tiny(e)
+    big = [c for c in e.reg.candidates(ENV) if c.model.name == "big"][0]
+    row_h = e.store.row(hot["task_id"])
+    assert e.store._outpaced(row_h, tiny, e.t[0]) is True        # interactive steps aside
+    assert e.store._outpaced(row_h, big, e.t[0]) is False        # the fast model keeps it
+    assert e.store._outpaced(e.store.row(idle["task_id"]), tiny, e.t[0]) is False   # idle ordering unchanged
+    e.run(e.cycle())                                              # end to end: hot -> big, idle -> tiny
+    assert sorted(e.calls) == ["big", "tiny"]
+    assert e.store.row(hot["task_id"])["model_used"].startswith("big") and e.store.row(idle["task_id"])["model_used"].startswith("tiny")
+
+
+def test_no_latency_data_means_no_skipping():
+    e = Env()
+    e.perf.record("tiny", 100, "ok", 20.0, 10)                    # fewer than LAT_MIN_RUNS samples
+    _, hot = e.submit(mode="interactive")
+    assert e.perf.latency("tiny") is None
+    assert e.store._outpaced(e.store.row(hot["task_id"]), _tiny(e), e.t[0]) is False
+
+
 def test_worker_records_runs_with_input_size():
     e = Env()
     e.submit()

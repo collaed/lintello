@@ -40,6 +40,8 @@ python3 tools/lintello_smoke.py http://192.168.3.27:8100 --client my-project   #
 
 An `idle` task in the last 10 % of its lifetime (`expires_at`) is treated as `normal`, so it is not dropped for lack of slack. A `normal` task that has waited 10 minutes may dip into the reserve once per 10 minutes per model, so it still progresses under sustained interactive load.
 
+**Latency awareness (interactive only):** from the ledger, if a model's recent p50 (successful runs, last 6 h, at least 5 samples) is more than 3x and 2 s slower than another model that can take the task right now, the slow one steps aside for up to 20 s. `normal` and `idle` tasks keep the cheapest-sufficient-model order. Recent latency is visible in `GET /models/performance` as `recent_latency`.
+
 **Matching.** A task declares `needs` (features such as `vision`, `json`, `reasoning`, `tools`), `min_tier` (`lite` < `medium` < `large`) and its size (`context_tokens`). Lintello only uses a model that has all the features, a high enough tier, a context window (and learned ceiling) that fits, and a quota slot. Among equal-priority tasks, a model takes the one for which it is the *lowest* qualifying tier, so large models are not spent on work a small one can do. `max_cost_usd: 0` (default) means free models only.
 
 **Quota strategies.** Free allotments differ: 100 requests/day, one request per N seconds, tokens per minute, different reset times. Each limit is a rule (`rolling`, `fixed` with a timezone reset, or `interval`), per model and per account. Provider rate-limit headers override the local count when they are lower. See `GET /quota` and `docs/MODELS.md`. Limits in the registry are *declared*; Groq's have been confirmed against its headers.

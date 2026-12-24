@@ -1,7 +1,6 @@
 """FastAPI web interface for L'Intello."""
 import asyncio
 import json
-import logging
 import os
 import re
 import shutil
@@ -14,6 +13,7 @@ from fastapi import FastAPI, UploadFile, File, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, Response, StreamingResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from intello.log import log
 from intello.models import Tier
 from intello.research import get_providers, probe_reference_sites
 from intello.keys import discover_keys, validate_keys, add_key
@@ -47,7 +47,6 @@ from intello.routes.speech_routes import router as speech_router
 from intello.routes.integration_routes import router as integration_router
 from intello.routes.literary_routes import router as literary_router
 
-log = logging.getLogger("intello")
 app = FastAPI(title="L'Intello")
 TASKS_ENABLED = os.environ.get("INTELLO_TASKS", "1") != "0"
 

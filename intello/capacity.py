@@ -35,7 +35,7 @@ def _p50(perf, cand) -> float:
     return max(((perf.latency(cand.model.name) if perf else None) or {}).get("p50_s") or 5.0, 0.2)
 
 
-def candidate_calls(gate, perf, cand, within, tpc, now):
+def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
     """(model-level calls, account-level cap or None, what limits it)."""
     model_calls, acct_calls, why = None, None, None
     for rule, scope in gate._rules(cand):
@@ -52,6 +52,8 @@ def candidate_calls(gate, perf, cand, within, tpc, now):
     # a rejected key or a retired model is retried when its hold lapses and parked again, so it counts for nothing
     if held and (held >= now + within or reason in UNUSABLE):
         return 0.0, acct_calls, f"held ({reason})"
+    if blocked:
+        return 0.0, acct_calls, blocked
     ps = gate.pacer.state(cand.key, now)
     if ps.get("safe_interval_s"):
         cap = within / ps["safe_interval_s"] + 1
@@ -70,7 +72,7 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
     cands = store.reg.candidates(store.env)
     cap, acct_cap, limit = {}, {}, {}
     for c in cands:
-        mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now)
+        mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now, store.canary and store.canary.blocked(c))
         cap[c.key], limit[c.key] = int(mc), why          # finite: the one-call-at-a-time cap always applies
         if ac is not None:
             acct_cap[c.account.name] = min(acct_cap.get(c.account.name, ac), ac)

@@ -18,7 +18,7 @@ import time
 import httpx
 import jsonschema
 
-from . import llmcall, netsafe
+from . import canary, llmcall, netsafe
 from .log import log
 from .registry import TIERS
 from .quota import parse_duration
@@ -28,6 +28,7 @@ TICK_S = float(os.environ.get("INTELLO_TASK_TICK", "2"))
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
+CANARY_TIMEOUT_S = 45
 INPUT_FETCH_MAX = 5_000_000
 
 SYSTEM = ("You are completing a background task for another application. Follow the instruction exactly "
@@ -196,6 +197,8 @@ class Worker:
             elif e.kind in ("model_gone", "no_quota"):
                 # a retired model (or one with no free quota) is not the task's fault: park it for a day, no attempt used
                 self.gate.hold(cand, now() + 86400, e.kind)
+                if s.canary:            # stays out of matching after the hold, until a canary passes
+                    s.canary.record(cand, False, e.message, definitive=True)
                 if row["affinity"] == "require" and s._pin(row) == cand.model.name:
                     s.fail(tid, "pinned_model_unavailable", f"{cand.model.name} is unusable ({e.kind}); restart group "
                            f"{row['grp']!r} on another model (PUT /groups/{row['grp']})", retryable=False)
@@ -364,9 +367,57 @@ class Worker:
                 elif e.kind == "auth":   # bad key or no credit (401/402/403): park the whole account
                     self.gate.hold(cand, now + llmcall.auth_hold_seconds(e), e.kind, scope="account")
 
+    # ---- canaries --------------------------------------------------------
+    async def run_canary(self):
+        """Check at most one model per pass (canary.py). A busy account is left alone: clients go first."""
+        s, now = self.store, self.store.clock()
+        cand = next((c for c in s.canary.due(self.reg.candidates(self.env), now)
+                     if self.busy.get(c.account.name, 0) < c.account.max_concurrency), None) if s.canary else None
+        if not cand:
+            return
+        a, t0 = cand.account.name, time.monotonic()
+        self.busy[a] = self.busy.get(a, 0) + 1
+        ok, outcome, detail, tok = False, "server", "", (0, 0)
+        try:
+            r = await asyncio.wait_for(self.caller(cand, build_messages(canary.PROMPT, None, canary.OUTPUT),
+                                                   canary.OUTPUT["max_tokens"]), CANARY_TIMEOUT_S)
+            tok = (r.input_tokens, r.output_tokens)
+            self.gate.record(cand, sum(tok) or canary.TOKENS, "idle", r.headers)
+            self.gate.succeeded(cand)
+            parsed_ok, parsed = parse_output(r.content, canary.OUTPUT)
+            ok = parsed_ok and parsed["json"] == canary.EXPECTED
+            outcome = "ok" if ok else "empty" if not r.content.strip() else "invalid_output"
+            detail = "" if ok else f"wrong answer: {r.content.strip()[:120]!r}"
+        except asyncio.TimeoutError:
+            outcome, detail = "timeout", f"no answer in {CANARY_TIMEOUT_S} s"
+        except llmcall.ProviderError as e:
+            if e.headers:
+                self.gate.observe(cand, e.headers)
+            if e.kind == "rate_limit":              # says nothing about the model: cool down and try again later
+                self.gate.hold(cand, now + (e.retry_after or 60), "429")
+                self.gate.failed(cand, e.retry_after, "429")
+                return
+            if e.kind == "auth":
+                self.gate.hold(cand, now + llmcall.auth_hold_seconds(e), "auth", scope="account")
+                return
+            detail = str(e)
+            if e.kind in ("model_gone", "no_quota"):
+                self.gate.hold(cand, now + 86400, e.kind)
+                s.canary.record(cand, False, detail, definitive=True)
+                log.warning("canary: %s blocked (%s)", cand.key, e.kind)
+                return
+        finally:
+            self.busy[a] -= 1
+        s.canary.record(cand, ok, detail)
+        if self.perf:
+            self.perf.record(cand.model.name, tok[0] or 100, outcome, time.monotonic() - t0, tok[1], None, "canary")
+        if not ok:
+            log.warning("canary: %s failed: %s", cand.key, detail)
+
     async def _probe_bg(self):
         try:
             await self.probe()
+            await self.run_canary()
         except Exception:
             log.warning("probe failed", exc_info=True)
         finally:

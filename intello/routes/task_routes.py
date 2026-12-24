@@ -11,7 +11,7 @@ import os
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from intello.registry import TIERS
+from intello.registry import TIERS, Candidate
 from intello.tasks import TaskError, TaskStore, iso
 
 router = APIRouter(prefix="/api/v1")
@@ -228,6 +228,7 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
                           "held_until": snap["held_until"] if snap else None,
                           "held_reason": snap["held_reason"] if snap else None,
                           "max_concurrency": a.max_concurrency,
+                          "canary": _store().canary.state(Candidate(m, a)),
                           "pacing": snap["pacing"] if snap else None,
                           "quota": snap["rules"] if snap else None})
         has_key = any(a["has_key"] for a in accts)

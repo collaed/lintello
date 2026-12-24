@@ -103,7 +103,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 |---|---|
 | `prompt` (required) | the instruction |
 | `kind` | label for statistics and per-kind quality (default `task`) |
-| `key` | idempotency key, unique per `(client, kind, key)`. Same payload → `200` and the same `task_id`; different payload → `409` unless `replace: true` |
+| `key` | idempotency key, unique per `(client, kind, key)`. Same payload → `200` and the same `task_id`; different payload → `409` unless `replace: true`. Everything that shapes the answer is part of the payload (policy, group, system, temperature...), so build the key from all of it |
 | `input.text` / `input.ref` | inline text (max 200 000 chars, else `413`) or an `http(s)` URL fetched when the task is picked |
 | `needs`, `min_tier` | capability filter (default `["text"]`, `lite`). `output.format: "json"` adds `json` for you |
 | `context_tokens` | estimated input + output; default `len(prompt+input)/3 + output.max_tokens` |
@@ -160,8 +160,8 @@ If the filters remove every capable model: `422 no_capable_model` with `failed_c
 Tasks that share a `(client, group)` can be kept on one model. `affinity`:
 
 * `none` (default): `group` is only a label (`GET /tasks?group=...`).
-* `prefer`: the first task of the group that is claimed **pins** the group to the model serving it. Later tasks wait up to `affinity_wait_s` (default 1800) for that model, then run on any capable model. A pinned model that is gone or parked is not waited for. The task reports `affinity_met: false` when it ran elsewhere.
-* `require`: only the pinned model may serve the task, however long it takes (bounded by `expires_at`). If the pinned model becomes unavailable (removed, no key, parked as `model_gone` or `auth`) the task fails with `error.code: "pinned_model_unavailable"`, and a `422` at submit says so if the pinned model cannot serve the task at all.
+* `prefer`: the first task of the group that is claimed **pins** the group to the model serving it. Later tasks wait up to `affinity_wait_s` (default 1800) for that model, then run on any capable model. The wait is skipped when it cannot succeed: the pinned model is gone or parked, or has no free slot before the wait would end. The task reports `affinity_met: false` when it ran elsewhere.
+* `require`: only the pinned model may serve the task, however long it takes (bounded by `expires_at`). If the pinned model becomes unavailable (removed, no key, blocked by a canary, or parked as `model_gone`, `no_quota` or `auth`) the task fails with `error.code: "pinned_model_unavailable"`, and a `422` at submit says so if the pinned model cannot serve the task at all.
 
 A group can **start on a chosen model** without a first task: send `models: [...]` with `affinity` (the first listed model that can serve the task becomes the pin), or `PUT /groups/{group}` with `{"model": "name"}`. `GET /groups/{group}` shows the pin, whether it is available, task counts and `models_used`; `DELETE /groups/{group}` forgets the pin, so a client restarts a group deliberately.
 
@@ -236,7 +236,7 @@ Result: `{"http": {"status": 200, "json": {…}}}` (or `"text"`). You cannot cho
 
 `GET /models?available=true&needs=vision&min_tier=medium&context_tokens=60000` returns each model with `declared_context`, `effective_context` (learned), `features`, `accounts` with live `quota`, `observed` statistics and `fits` (could it take that task now-ish). `kind` is `llm` or `http`. Filters are optional.
 
-Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute, `auth` = key rejected for an hour, `model_gone` = retired for a day) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
+Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute; `auth` = key rejected, 1 h, or no credit, 24 h; `model_gone` = retired and `no_quota` = no free quota, both 24 h) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
 
 ### 9a. How much can I submit? `GET /capacity`
 
@@ -244,9 +244,15 @@ Each account entry also gives `held_until` with its `held_reason` (`429` = busy 
 
 * `calls`: what the limits allow (smallest of the request and token limits, rolling windows giving units back as they leave, fixed windows refilling at their reset time, intervals ticking; a hold, the adaptive back-off's safe interval and one-call-at-a-time cap it further). `limited_by` says which limit binds.
 * `committed`: queued work of **all clients**, assigned the way the matcher assigns it (cheapest sufficient model first), so two clients do not plan on the same slack.
-* `free`: `calls - committed`, also limited by what is left of an account's shared budget. `totals.queued_not_covered` is queued work the horizon cannot cover.
+* `free`: `calls - committed`, also limited by what is left of an account's shared budget. Models of one account share its budget, so per-model and per-tier figures are each a maximum and must not be added up; `totals` counts every account once. `totals.queued_not_covered` is queued work the horizon cannot cover.
 
 Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only returns the same answer. It is an estimate (one call per task, no new submissions, no retries); idle mode spends what interactive and normal work leave, so `free` is an upper bound for an idle backfill. Pick `expires_at` from it: if `free` for your tier over 24 h is 300 and you have 400 items, about 100 will expire.
+
+### 9b. Canaries: models are tested before you meet them
+
+Once a day per model and account (`INTELLO_CANARY_HOURS`, 0 = off), on idle budget, Lintello asks a small synthetic question with one right answer. It never contains client text. A model that gives two wrong or no answers in a row, or that the provider reports as retired (`model_gone`) or without any free quota (`no_quota`), is **blocked from matching until a canary passes**; `explain` and `validate` then show the reason `canary_failed`. A model with `"probation": true` in the registry is not matched before its first pass (reason `probation`). The last result is in `GET /models` under `accounts[].canary`, and the runs are in the ledger as `kind: "canary"`. A 429 or a rejected key says nothing about the model and is not counted. It checks that a model answers, follows an instruction and returns valid JSON; it does not test vision or long inputs.
+
+Operator: `DELETE /api/v1/admin/holds/{account}?model=...` lifts a hold early, for example after topping up credit (an account without credit is otherwise parked for 24 h).
 
 ## 10. Errors
 

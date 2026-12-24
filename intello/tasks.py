@@ -13,7 +13,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import netsafe
+from . import canary, netsafe
 from .quota import UNUSABLE
 from .registry import TIERS
 
@@ -57,6 +57,7 @@ class TaskStore:
         self.db_path = db_path or DB_PATH
         self._resolver = resolver  # test hook for netsafe
         self.perf = None           # optional Perf: learned per-model context ceilings
+        self.canary = canary.Canary(gate)   # daily check per model; blocks the ones that fail
         self._guarantee: dict = {}  # candidate key -> last starvation-guard use
         self._init()
 
@@ -196,7 +197,8 @@ class TaskStore:
 
     def _pin_unavailable(self, pin: str, now: float) -> bool:
         cands = [c for c in self.reg.candidates(self.env) if c.model.name == pin]
-        return not cands or all(self.gate.held_reason(c, now) in UNUSABLE for c in cands)
+        return not cands or all(self.gate.held_reason(c, now) in UNUSABLE or (self.canary and self.canary.blocked(c))
+                                for c in cands)
 
     def _resolve_capable(self, client: dict, t: dict, cands: list):
         """Capable candidates after capability and filters; raises the 422 that names the constraint that failed."""
@@ -467,7 +469,9 @@ class TaskStore:
         rows, soonest = [], None
         for c in capable:
             d = self.gate.check(c, t["context_tokens"], mode, now)
-            rows.append({"candidate": c.key, "tier": c.model.tier, "can_run_now": d.allowed, "reasons": d.reasons,
+            why = self.canary and self.canary.blocked(c)
+            rows.append({"candidate": c.key, "tier": c.model.tier, "can_run_now": d.allowed and not why,
+                         "reasons": d.reasons + ([why] if why else []),
                          "retry_at": iso(d.wait_until)})
             if d.wait_until and (soonest is None or d.wait_until < soonest):
                 soonest = d.wait_until
@@ -728,7 +732,7 @@ class TaskStore:
         m, out = cand.model, json.loads(r["output"])["max_tokens"]
         if cand.model.name in json.loads(r["excluded_models"]):
             return "excluded_for_task"
-        why = self.reg.filter_reason(self._filters(r), cand)
+        why = self.reg.filter_reason(self._filters(r), cand) or (self.canary and self.canary.blocked(cand))
         if why:
             return why
         if r["affinity"] == "require" and self._pin(r) not in (None, cand.model.name):

@@ -71,6 +71,7 @@ class Model:
     cost_in: float
     cost_out: float
     kind: str = "llm"       # llm | http (an upstream API behind the same quota gate)
+    probation: bool = False  # not matched to real tasks until a canary run has passed
 
     @property
     def paid(self) -> bool:

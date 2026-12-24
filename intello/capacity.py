@@ -31,6 +31,10 @@ def _rule_calls(rule, st, within, tpc, now):
     return per(rem + freed + A * max(0.0, within - W) / W)
 
 
+def _p50(perf, cand) -> float:
+    return max(((perf.latency(cand.model.name) if perf else None) or {}).get("p50_s") or 5.0, 0.2)
+
+
 def candidate_calls(gate, perf, cand, within, tpc, now):
     """(model-level calls, account-level cap or None, what limits it)."""
     model_calls, acct_calls, why = None, None, None
@@ -44,18 +48,20 @@ def candidate_calls(gate, perf, cand, within, tpc, now):
             model_calls, why = n, label
     if model_calls is None:
         model_calls = float("inf")
-    held = gate.held_until(cand, now)
-    if held and held >= now + within:
-        return 0.0, acct_calls, f"held ({gate.held_reason(cand, now)})"
+    held, reason = gate.held_until(cand, now), gate.held_reason(cand, now)
+    # a rejected key or a retired model is retried when its hold lapses and parked again, so it counts for nothing
+    if held and (held >= now + within or reason in ("auth", "model_gone")):
+        return 0.0, acct_calls, f"held ({reason})"
     ps = gate.pacer.state(cand.key, now)
     if ps.get("safe_interval_s"):
         cap = within / ps["safe_interval_s"] + 1
         if cap < model_calls:
             model_calls, why = cap, "pacing (adaptive back-off)"
     lat = perf.latency(cand.model.name) if perf else None
-    serial = within / max((lat or {}).get("p50_s") or 5.0, 0.2) * cand.account.max_concurrency
+    serial = within / _p50(perf, cand) * cand.account.max_concurrency
     if serial < model_calls:
-        model_calls, why = serial, "one call at a time (latency)"
+        model_calls, why = serial, ("one call at a time (measured latency)" if lat
+                                    else "one call at a time (latency unknown, 5 s assumed)")
     return model_calls, acct_calls, why
 
 
@@ -65,15 +71,21 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
     cap, acct_cap, limit = {}, {}, {}
     for c in cands:
         mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now)
-        cap[c.key], limit[c.key] = (int(mc) if mc != float("inf") else None), why
+        cap[c.key], limit[c.key] = int(mc), why          # finite: the one-call-at-a-time cap always applies
         if ac is not None:
             acct_cap[c.account.name] = min(acct_cap.get(c.account.name, ac), ac)
-    # an account's models share the account-wide limits: they cap the sum
-    acct_sum = {}
+    # an account's models share its account-wide limits and its call slots: both cap the sum over its models
+    acct_sum, fastest = {}, {}
     for c in cands:
-        acct_sum[c.account.name] = acct_sum.get(c.account.name, 0) + (cap[c.key] if cap[c.key] is not None else 10 ** 9)
-    acct_left = {a: int(min(acct_cap.get(a, 10 ** 9), s)) for a, s in acct_sum.items()}
-    left = {k: (v if v is not None else 10 ** 9) for k, v in cap.items()}
+        a = c.account.name
+        acct_sum[a] = acct_sum.get(a, 0) + cap[c.key]
+        if cap[c.key]:
+            fastest[a] = min(fastest.get(a, 10 ** 9), _p50(perf, c))
+    slots = {c.account.name: c.account.max_concurrency for c in cands}
+    acct_total = {a: int(min(acct_cap.get(a, 10 ** 9), n, within / fastest[a] * slots[a] if a in fastest else 0))
+                  for a, n in acct_sum.items()}
+    acct_left = dict(acct_total)
+    left = dict(cap)
     committed = {c.key: 0 for c in cands}
     uncovered = beyond = 0
     with store._db() as c:                                       # includes tasks that become due inside the horizon
@@ -91,29 +103,30 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
                 break
         else:
             uncovered += 1
-    by_model, by_tier = {}, {t: {"calls": 0, "committed": 0, "free": 0} for t in TIERS}
+    by_model, tier_acct = {}, {}
     for c in cands:
-        n = cap[c.key] if cap[c.key] is not None else None
-        # free = what the candidate could still serve, also limited by what is left of its account's shared budget
-        free = max(0, min(left[c.key], acct_left[c.account.name]))
+        a = c.account.name
         m = by_model.setdefault(c.model.name, {"tier": c.model.tier, "provider": c.model.provider, "calls": 0,
                                                "committed": 0, "free": 0, "limited_by": [], "accounts": []})
-        calls = min(n if n is not None else 10 ** 9, acct_cap.get(c.account.name, 10 ** 9))
-        m["calls"] += calls
+        m["calls"] += min(cap[c.key], acct_total[a])
         m["committed"] += committed[c.key]
-        m["free"] += min(free, max(0, calls - committed[c.key]))
-        if limit[c.key]:
-            m["limited_by"].append(limit[c.key])
-        m["accounts"].append(c.account.name)
-    for m in by_model.values():
-        m["limited_by"] = sorted(set(m["limited_by"]))
-        for k in ("calls", "committed", "free"):
-            by_tier[m["tier"]][k] += m[k]
-    tot = {k: sum(v[k] for v in by_tier.values()) for k in ("calls", "committed", "free")}
+        m["free"] += min(left[c.key], acct_left[a])
+        m["limited_by"] = sorted(set(m["limited_by"]) | ({limit[c.key]} if limit[c.key] else set()))
+        m["accounts"].append(a)
+        t = tier_acct.setdefault((c.model.tier, a), [0, 0, 0])
+        t[0], t[1], t[2] = t[0] + cap[c.key], t[1] + committed[c.key], t[2] + left[c.key]
+    by_tier = {t: {"calls": 0, "committed": 0, "free": 0} for t in TIERS}
+    for (tier, a), (n, com, lf) in tier_acct.items():
+        by_tier[tier]["calls"] += min(n, acct_total[a])
+        by_tier[tier]["committed"] += com
+        by_tier[tier]["free"] += min(lf, acct_left[a])
+    tot = {"calls": sum(acct_total.values()), "committed": sum(committed.values()), "free": sum(acct_left.values())}
     return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc,
             "totals": {**tot, "queued_not_covered": uncovered, "queued_due_after_horizon": beyond},
             "by_tier": by_tier, "by_model": by_model,
-            "notes": ["calls = what the limits allow in the horizon (the smallest of request and token limits); "
+            "notes": ["models of one account share its budget, so by_model and by_tier figures are each a maximum and "
+                      "must not be added up; totals counts every account once",
+                      "calls = what the limits allow in the horizon (the smallest of request and token limits); "
                       "committed = queued work, assigned cheapest-sufficient-model first; free = calls - committed, "
                       "also limited by what is left of an account's shared budget",
                       "committed counts all clients, so two clients planning on `free` do not double-count the slack",

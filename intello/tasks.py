@@ -797,8 +797,13 @@ class TaskStore:
         wait = 1800 if r["affinity_wait_s"] is None else r["affinity_wait_s"]
         if now - r["queued_at"] >= wait or self._pin_unavailable(pin, now):
             return False
-        # only worth waiting for a pinned model that could actually serve this task
-        return any(c.model.name == pin and self.removed_reason(r, c) is None for c in self.reg.candidates(self.env))
+        # only worth waiting for a pinned model that could serve this task and has a slot before the wait ends
+        for c in self.reg.candidates(self.env):
+            if c.model.name == pin and self.removed_reason(r, c) is None:
+                d = self.gate.check(c, r["context_tokens"], self.gate_modes(r, c, now)[0], now)
+                if d.allowed or d.wait_until is None or d.wait_until <= r["queued_at"] + wait:
+                    return True
+        return False
 
     def sweep_pinned(self, now=None) -> int:
         """affinity: require -> a task whose pinned model is gone or parked fails with a distinct code."""
@@ -897,8 +902,13 @@ class TaskStore:
                     removed.append({"candidate": cand.key, "provider": cand.model.provider, "reason": why})
                 continue
             d = self.gate.check(cand, r["context_tokens"], self.gate_modes(r, cand, now)[0], now)
-            rows.append({"candidate": cand.key, "tier": cand.model.tier, "can_run_now": d.allowed,
-                         "reasons": d.reasons, "retry_at": iso(d.wait_until), "source": d.source})
+            waits = d.allowed and self._prefer_waits(r, cand, now)
+            rows.append({"candidate": cand.key, "tier": cand.model.tier, "can_run_now": d.allowed and not waits,
+                         "reasons": d.reasons + (["waiting for the group's pinned model (affinity: prefer)"] if waits else []),
+                         "retry_at": iso(r["queued_at"] + r["affinity_wait_s"]) if waits else iso(d.wait_until),
+                         "source": d.source})
+            if waits:
+                soonest = min(soonest or 1e18, r["queued_at"] + r["affinity_wait_s"])
             if d.wait_until and (soonest is None or d.wait_until < soonest):
                 soonest = d.wait_until
         out = {"task_id": task_id, "status": "queued", "candidates": rows, "removed": removed}

@@ -177,14 +177,36 @@ def test_group_pins_to_the_first_model_and_later_tasks_follow_it():
 def test_prefer_waits_for_the_pinned_model_then_falls_back_and_reports_it():
     e = env3()
     e.store.pin_group(e.client["client_id"], "g", "small")
-    e.gate.hold(cand(e, "small"), T0 + 7200, "429")              # pinned model is busy, not gone
+    e.gate.hold(cand(e, "small"), T0 + 500, "429")               # busy, expected back within the wait
     _, t = e.submit(group="g", affinity="prefer", affinity_wait_s=600, mode="interactive")
     e.run(e.cycle())
     assert e.store.row(t["task_id"])["status"] == "queued"        # waits
-    e.t[0] += 601
+    e.t[0] += 490
+    e.gate.hold(cand(e, "small"), T0 + 900, "429")               # busy again: the wait runs out
+    e.t[0] += 111
     e.run(e.cycle())
     v = e.store.get(e.client["client_id"], t["task_id"])
     assert v["status"] == "done" and v["model_used"] != "small" and v["affinity_met"] is False
+
+
+def test_prefer_does_not_wait_when_the_pin_has_no_slot_before_the_wait_ends():
+    e = env3()
+    e.store.pin_group(e.client["client_id"], "g", "small")
+    e.gate.hold(cand(e, "small"), T0 + 7200, "429")               # free again in 2 h, but the wait is only 10 min
+    _, t = e.submit(group="g", affinity="prefer", affinity_wait_s=600, mode="interactive")
+    e.run(e.cycle())
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    assert v["status"] == "done" and v["affinity_met"] is False
+
+
+def test_explain_says_when_a_task_is_waiting_for_its_pinned_model():
+    e = env3()
+    e.store.pin_group(e.client["client_id"], "g", "small")
+    e.gate.hold(cand(e, "small"), T0 + 300, "429")
+    _, t = e.submit(group="g", affinity="prefer", affinity_wait_s=600, mode="interactive")
+    x = e.store.explain(e.client["client_id"], t["task_id"])
+    assert not any(c["can_run_now"] for c in x["candidates"]) and "no eligible model" in x["summary"]
+    assert any("pinned model" in r for c in x["candidates"] for r in c["reasons"])
 
 
 def test_prefer_does_not_wait_for_a_model_that_is_gone():
@@ -327,7 +349,11 @@ def test_capacity_shared_account_limit_caps_the_sum_and_holds_remove_capacity():
     reg["models"]["mid"]["accounts"] = ["a1"]                          # small and mid share account a1
     e = Env(env=ENV3, reg=reg)
     f = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
-    assert f["by_model"]["small"]["calls"] + f["by_model"]["mid"]["calls"] <= 200 and f["by_model"]["small"]["calls"] == 5
+    assert f["by_model"]["small"]["calls"] == 5 and f["by_model"]["mid"]["calls"] == 5     # each could use all of it
+    assert f["totals"]["calls"] == 5 + f["by_model"]["big"]["calls"]                          # but it exists only once
+    e.submit(key="s", providers=["p1"], mode="idle")
+    g = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert g["by_model"]["mid"]["free"] == 4 and g["totals"]["free"] == f["totals"]["free"] - 1
     e.gate.hold(cand(e, "big"), T0 + 86400, "model_gone")
     f2 = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
     assert f2["by_model"]["big"]["calls"] == 0 and "held (model_gone)" in f2["by_model"]["big"]["limited_by"]
@@ -344,9 +370,19 @@ def test_capacity_token_limits_turn_into_calls_and_http_route_is_cached():
     task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
     c = TestClient(app)
     a = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
-    assert a["by_model"]["small"]["calls"] == 240                      # 8000 tokens a minute, 2000 per call, 60 minutes
+    assert a["by_model"]["small"]["calls"] == 240 and a["totals"]["calls"] < 1000   # 8000 tokens a minute, 2000 per call, 60 minutes
     assert a["cache_ttl_s"] == 45 and a["age_s"] == 0
     e.t[0] += 10
     b = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
     assert b["computed_at"] == a["computed_at"] and b["age_s"] == 10     # served from the cache
     assert c.get("/api/v1/capacity?within=5").status_code == 422
+
+
+def test_capacity_does_not_count_an_account_parked_for_auth_even_if_the_hold_lapses_in_the_horizon():
+    from intello import capacity
+    e = env3()
+    e.gate.hold(cand(e, "mid"), T0 + 600, "auth", scope="account")
+    f = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert f["by_model"]["mid"]["calls"] == 0
+    e.gate.hold(cand(e, "small"), T0 + 600, "429")                   # a short 429 hold does lapse inside the horizon
+    assert capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)["by_model"]["small"]["calls"] > 0

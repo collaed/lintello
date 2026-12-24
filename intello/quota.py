@@ -83,6 +83,9 @@ def fixed_bounds(rule, now: float) -> tuple[float, float]:
     return start, start + rule.window_s
 
 
+UNUSABLE = ("model_gone", "no_quota", "auth")   # hold reasons that waiting does not cure, unlike a 429
+
+
 class Gate:
     def __init__(self, registry, db_path: str | None = None, clock=time.time, env=os.environ):
         self.reg = registry
@@ -157,6 +160,12 @@ class Gate:
             c.execute("""INSERT INTO holds VALUES (?,?,?,?) ON CONFLICT(account, model)
                 DO UPDATE SET until=excluded.until, reason=excluded.reason""",
                       (cand.account.name, model, until, reason))
+
+    def release(self, account: str, model: str | None = None) -> int:
+        """Operator override: lift the holds of an account (e.g. credit was topped up), or of one of its models."""
+        with self._db() as c:
+            return c.execute("DELETE FROM holds WHERE account=? AND (? IS NULL OR model=?)",
+                             (account, model, model)).rowcount
 
     def held_until(self, cand, now=None) -> float | None:
         now = self.clock() if now is None else now

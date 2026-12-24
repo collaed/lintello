@@ -308,6 +308,14 @@ async def set_policy(client_id: str, request: Request):
     return {"client_id": client_id, "policy": out}
 
 
+@router.delete("/admin/holds/{account}")
+async def release_hold(account: str, model: str = None):
+    """Lift the holds of an account, or of one model on it, e.g. after topping up credit or replacing a key."""
+    if account not in state["registry"].accounts:
+        raise TaskError(404, "not_found", "no such account")
+    return {"account": account, "model": model, "released": state["gate"].release(account, model)}
+
+
 @router.post("/admin/clients/{client_id}/rotate-{what}")
 async def rotate(client_id: str, what: str):
     if what not in ("key", "secret"):

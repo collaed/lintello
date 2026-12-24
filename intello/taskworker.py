@@ -193,11 +193,11 @@ class Worker:
                                   min_context=cand.model.context_window + 1)
                 else:
                     s.fail(tid, "context_overflow", e.message, retryable=False)
-            elif e.kind == "model_gone":
-                # a retired model is not the task's fault: park it for a day, no attempt used, never pick it again
-                self.gate.hold(cand, now() + 86400, "model_gone")
+            elif e.kind in ("model_gone", "no_quota"):
+                # a retired model (or one with no free quota) is not the task's fault: park it for a day, no attempt used
+                self.gate.hold(cand, now() + 86400, e.kind)
                 if row["affinity"] == "require" and s._pin(row) == cand.model.name:
-                    s.fail(tid, "pinned_model_unavailable", f"{cand.model.name} is gone; restart group "
+                    s.fail(tid, "pinned_model_unavailable", f"{cand.model.name} is unusable ({e.kind}); restart group "
                            f"{row['grp']!r} on another model (PUT /groups/{row['grp']})", retryable=False)
                 elif self._others_left(row, out, cand):
                     s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
@@ -205,7 +205,7 @@ class Worker:
                     s.fail(tid, "no_capable_model", f"{cand.model.name} is gone and no other model fits", retryable=False)
             else:
                 if e.kind == "auth":
-                    self.gate.hold(cand, now() + 3600, "auth", scope="account")
+                    self.gate.hold(cand, now() + llmcall.auth_hold_seconds(e), "auth", scope="account")
                 self._attempt_failed(tid, "provider_error", str(e), row=row, out=out, cand=cand)
         except Exception as e:  # never let one task kill the worker
             log.warning("task %s crashed", tid, exc_info=True)
@@ -362,7 +362,7 @@ class Worker:
                 if e.kind == "rate_limit":
                     self.gate.hold(cand, now + (e.retry_after or 60), "429")
                 elif e.kind == "auth":   # bad key or no credit (401/402/403): park the whole account
-                    self.gate.hold(cand, now + 3600, e.kind, scope="account")
+                    self.gate.hold(cand, now + llmcall.auth_hold_seconds(e), e.kind, scope="account")
 
     async def _probe_bg(self):
         try:

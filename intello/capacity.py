@@ -11,7 +11,7 @@ Queued work is then assigned the way the matcher assigns it, cheapest sufficient
 what the queue will in practice consume and `free` what a new batch can plan on. It is an estimate: it assumes one
 call per task and does not predict new submissions.
 """
-import time
+from intello.quota import UNUSABLE
 
 TIERS = ("lite", "medium", "large")
 
@@ -50,7 +50,7 @@ def candidate_calls(gate, perf, cand, within, tpc, now):
         model_calls = float("inf")
     held, reason = gate.held_until(cand, now), gate.held_reason(cand, now)
     # a rejected key or a retired model is retried when its hold lapses and parked again, so it counts for nothing
-    if held and (held >= now + within or reason in ("auth", "model_gone")):
+    if held and (held >= now + within or reason in UNUSABLE):
         return 0.0, acct_calls, f"held ({reason})"
     ps = gate.pacer.state(cand.key, now)
     if ps.get("safe_interval_s"):

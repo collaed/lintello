@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import netsafe
+from .quota import UNUSABLE
 from .registry import TIERS
 
 DB_PATH = os.environ.get("TASKS_DB", "/data/tasks.db")
@@ -195,7 +196,7 @@ class TaskStore:
 
     def _pin_unavailable(self, pin: str, now: float) -> bool:
         cands = [c for c in self.reg.candidates(self.env) if c.model.name == pin]
-        return not cands or all(self.gate.held_reason(c, now) in ("model_gone", "auth") for c in cands)
+        return not cands or all(self.gate.held_reason(c, now) in UNUSABLE for c in cands)
 
     def _resolve_capable(self, client: dict, t: dict, cands: list):
         """Capable candidates after capability and filters; raises the 422 that names the constraint that failed."""

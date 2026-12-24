@@ -204,6 +204,31 @@ def test_a_retired_model_with_no_alternative_fails_cleanly():
     assert v["status"] == "failed" and v["error"]["code"] == "no_capable_model"
 
 
+def test_a_zero_quota_429_parks_the_model_but_a_normal_429_does_not():
+    body = "Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: big-1"
+    assert llmcall.classify(429, body, {}).kind == "no_quota"
+    assert llmcall.classify(429, body, {"retry-after": "30"}).kind == "rate_limit"
+    assert llmcall.classify(429, "slow down", {}).kind == "rate_limit"
+
+    async def caller(cand, messages, max_tokens):
+        if cand.model.name == "tiny":
+            raise llmcall.classify(429, body, {})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit()
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 60
+    tiny = [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    assert v["status"] == "done" and v["model_used"] == "big" and e.gate.held_until(tiny) > T0 + 80000
+
+
+def test_no_credit_parks_the_account_for_a_day_a_bad_key_for_an_hour():
+    assert llmcall.auth_hold_seconds(llmcall.classify(402, "payment required", {})) == 86400
+    assert llmcall.auth_hold_seconds(llmcall.classify(401, "bad key", {})) == 3600
+
+
 def test_a_plain_404_on_the_request_is_still_an_attempt():
     assert llmcall.classify(404, "route not allowed", {}).kind == "client"
 

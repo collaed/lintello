@@ -186,3 +186,35 @@ def test_an_upstream_without_its_key_says_so_before_and_at_submit():
     assert avail == {"up:lib": True, "up:paid": False}
     r = c.post("/api/v1/tasks/validate", json={"upstream": "paid", "request": {"path": "/x"}})
     assert r.status_code == 422 and r.json()["error"]["reason"] == "missing_key" and "PAID_KEY" in r.json()["error"]["detail"]
+
+
+def test_graphql_rate_limit_inside_a_200_is_a_hold_not_an_answer():
+    answers = [{"errors": [{"message": "Too many requests, slow down"}]}, {"data": {"books": []}}]
+    e = make(lambda r: httpx.Response(200, json=answers.pop(0)), gq={"graphql_read_only": True, "methods": ["POST"]})
+    t = ask(e, up="gq", method="POST", body={"query": "{ books { id } }"})
+    e.run(e.cycle())
+    r = result(e, t)
+    assert r["status"] == "queued" and r["attempts"] == 0
+    e.run(e.cycle())
+    assert len(e.seen) == 1                                    # held
+    e.t[0] += 200
+    e.run(e.cycle())
+    assert result(e, t)["result"]["http"]["json"] == {"data": {"books": []}}
+
+
+def test_other_graphql_errors_are_answers():
+    e = make(lambda r: httpx.Response(200, json={"errors": [{"message": "field 'x' not found"}]}),
+             gq={"graphql_read_only": True, "methods": ["POST"]})
+    t = ask(e, up="gq", method="POST", body={"query": "{ x }"})
+    e.run(e.cycle())
+    assert result(e, t)["status"] == "done"
+
+
+def test_timeout_and_several_path_prefixes_come_from_the_registry():
+    e = make(lambda r: httpx.Response(200, json=dict(r.extensions["timeout"])), slow={"timeout_s": 90}, lib={"path_prefix": ["/a", "/b"]})
+    t = ask(e, up="slow")
+    e.run(e.cycle())
+    assert result(e, t)["result"]["http"]["json"]["read"] == 90
+    ask(e, path="/b/1")
+    with pytest.raises(tasks.TaskError):
+        ask(e, path="/c")

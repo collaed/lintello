@@ -117,6 +117,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `system`, `temperature` | optional system instruction (kept apart from the prompt, appended to Lintello's own) and sampling temperature 0–2. Both are part of the idempotency hash |
 | `providers`, `exclude_providers`, `models`, `data` | where the text may go (section 5a) |
 | `group`, `affinity`, `affinity_wait_s` | keep the tasks of one job on one model (section 5b) |
+| `cache` | `true` or `"keep"`: reuse your own earlier answer to the same request (section 5c); default off for model tasks |
 | `min_quality` | 0–1; skips models whose recorded score for this `kind` is lower, once they have 5 scored runs (section 5b) |
 
 Resubmitting after an ack: an acked task keeps its `key`, so a client that wants the result again sends the same payload with `replace: true` (a `200` returns the stored result only if it is still within retention).
@@ -136,7 +137,7 @@ Resubmitting after an ack: an acked task keeps its `key`, so a client that wants
 
 `status`: `queued`, `running`, `done`, `failed`, `expired`, `cancelled`. `result` is `{"text": …}`, `{"json": …}` or `{"http": …}`. On failure `error` is `{"code", "message", "retryable"}` with `code` one of `context_overflow`, `provider_error`, `invalid_output`, `expired`. Results over 64 KB are not inlined in feed/callback bodies: they carry `result_url` instead (fetch it with the same client header).
 
-**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 5xx or network error: one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. Invalid JSON/schema: one immediate stricter retry, then an attempt. Service restart: running tasks go back to `queued`; nothing is lost.
+**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 5xx or network error: one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. Invalid JSON/schema: one immediate stricter retry, then an attempt, on another model when there is one. Empty answer (for example a model that spent `max_tokens` on reasoning): another model tries at once, no attempt used, at most twice. Service restart: running tasks go back to `queued`; nothing is lost.
 
 ### 5a. Where the text may go: providers, models and data policy
 
@@ -151,7 +152,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 *Per-client default*: `PUT /api/v1/admin/clients/{client_id}/policy` with the same four fields (also accepted as `policy` on `POST /admin/clients`), shown by `GET /me`. A task may **narrow** it (intersection of allow-lists, union of deny-lists, `no_training` cannot be lifted) and never widen it. Unknown provider or model names are a `422`, so a typo cannot silently starve a task.
 
-*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq` declares `false`, `google` (unpaid quota) declares `true`, the others `unknown`, so `data: "no_training"` currently means Groq only. The operator should check these against the current terms and edit them.
+*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq` declares `false`, `google` (unpaid quota) declares `true`, the others `unknown`, so `data: "no_training"` currently means Groq only. The operator should check these against the current terms and edit them. The operator of the installation in section 12 has accepted that providers may train on what is sent, so `any` stays its default and no client policy is set. `GET /capacity?data=no_training` shows what the stricter choice would cost.
 
 If the filters remove every capable model: `422 no_capable_model` with `failed_constraint` (`providers`, `models` or `data`), `reason` (`provider_not_allowed`, `model_not_allowed`, `data_policy`), `closest_model`, the effective `filters` and the `removed` list. `POST /tasks/validate` returns `removed_by_filters`, and `GET /tasks/{id}/explain` returns `removed` (with reasons such as `excluded_for_task`, `min_quality`, `affinity_pin`) next to `candidates`. `GET /tasks/stats` counts the removals for queued work (`candidates_removed_for_queued_tasks`) and rejected submits per day (`rejected_submits_by_day`). Upstream (HTTP) tasks are exempt: they name their upstream explicitly.
 
@@ -166,6 +167,19 @@ Tasks that share a `(client, group)` can be kept on one model. `affinity`:
 A group can **start on a chosen model** without a first task: send `models: [...]` with `affinity` (the first listed model that can serve the task becomes the pin), or `PUT /groups/{group}` with `{"model": "name"}`. `GET /groups/{group}` shows the pin, whether it is available, task counts and `models_used`; `DELETE /groups/{group}` forgets the pin, so a client restarts a group deliberately.
 
 `min_quality` uses the ledger: per `(model, kind)` the mean of `POST /tasks/{id}/feedback` scores. A model with fewer than 5 scored runs for that kind is admitted, so it can learn. `GET /models/performance?kind=summary` returns `quality: {avg_score, samples, runs, enough_for_min_quality}` per model, so "0.9 from 40 runs" is distinguishable from "0.9 from 2".
+
+**Quality also decides who goes first**, without any setting. Per `(model, kind)` the ledger gives a `fitness`: the share of usable answers times the mean feedback score. A model steps aside when another model that is free right now is at least 0.1 better for that kind, or 0.1 more for every tier it is larger, so scarce large models must earn their use. It never blocks: if the better model is busy or out of quota, the other one runs. A model with fewer than 5 runs keeps its chance, and one with runs but fewer than 5 scores counts at the kind's average score. `GET /tasks/{id}/explain` shows each candidate's `fitness`. Sending feedback is what makes this work.
+
+### 5c. Not paying twice: `cache` for model tasks
+
+With `"cache": true` a finished answer is kept for your client only, and the same request is then `done` in the submit response itself, with `usage.cached: true`, `cached_at` and the original `model_used`: no call, no quota. "Same request" means everything that shapes the answer: `kind`, `prompt`, `input.text`, `system`, `temperature`, `output`, `needs`, `min_tier`, `context_tokens`, `max_cost_usd`, `min_quality` and the effective filters (not `key`, `priority`, `mode` or `group`).
+
+* `true`: kept at most 24 hours, and dropped when you **ack** the task, like the result itself.
+* `"keep"`: kept 24 hours even after the ack. Use it if you ack at once and still expect to regenerate.
+* `false` or absent: neither read nor written.
+* Feedback below 0.5 drops the answer in both modes, so a bad answer is not served again.
+* Only a hash of the request is stored next to the answer, never the text. `input.ref` cannot be cached (`422`): what is behind the URL can change.
+* `affinity: "require"` still holds: a cached answer from a model other than the group's pin is not used, and a hit pins a group that has no model yet.
 
 ## 6. Being told it is done
 
@@ -232,6 +246,13 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
 | `wikidata` | `/sparql` | 1 s | 1 d (GET) | long queries: `POST` with `request.form: {"query": "..."}` |
 | `gutendex` | `/books` | 1.5 s | 7 d | slow; its host is sometimes unreachable |
 | `itunes` | `/` | 3 s | 7 d | about 20 calls a minute |
+| `viaf` | `/viaf/` | 2 s | 30 d | author authority: `/viaf/AutoSuggest?query=`, `/viaf/search?query=<CQL>`, `/viaf/<id>` (a cluster can be 1 MB) |
+| `internet-archive` | `/advancedsearch.php`, `/metadata/` | 1.5 s | 7 d | search (`output=json`, `fl=identifier,title`) and item metadata, no downloads |
+| `inventaire` | `/api/search`, `/api/entities` | 1.5 s | 7 d | community metadata on Wikidata ids |
+| `bookbrainz` | `/1/` | 1.5 s | 7 d | `/1/search?q=&type=work` |
+| `librivox` | `/api/feed/` | 2 s | 7 d | add `format=json` |
+| `standard-ebooks-new` | `/feeds/atom/new-releases` | 5 s | 1 d | XML, the latest releases only |
+| `standard-ebooks` | `/feeds/` | 5 s | 7 d | **needs a key** (`STANDARD_EBOOKS_BASIC`): the full OPDS catalogue is for members of their Patrons Circle |
 | `hardcover` | `/v1/graphql` | 1 s | none | **needs a key** (`HARDCOVER_API_KEY`); GraphQL queries only, a `mutation` is a `422` |
 
 ```json
@@ -245,7 +266,7 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 * **Result:** `{"http": {"status": 200, "json": {...}}}`, or `"text"` for XML and plain text. A **binary** answer gives `{"content_type", "bytes", "content_url"}`; fetch the bytes from `content_url` (`GET /tasks/{id}/content`, same client). Over 5 MB the task fails with `response_too_large`.
 * **Redirects** are followed on the upstream's own host and on the hosts its entry allows (covers go to `archive.org`), without the credential when the host changes. Any other redirect is returned to you as the answer.
 * **Cache, per client:** a `200` on a `GET` is kept for the time above. The same request by the same client is then `done` in the submit response itself, with `usage.cached: true` and `cached_at`, no call and no quota. `"cache": false` on the task forces a fresh call. Another client's identical request is a separate call: a hit would disclose what the first one asked.
-* **Errors:** `429`, or a `403` mentioning quota, holds the whole upstream until `Retry-After` (no attempt used); `5xx` is an attempt; other `4xx` (e.g. `404`) is the answer.
+* **Errors:** `429`, or a `403` mentioning quota, holds the whole upstream until `Retry-After` (no attempt used), and so does a rate-limit message in the `errors` of a GraphQL `200`; no answer within `timeout_s` of the registry entry (default 30 s, `gutendex` 90 s) is an attempt; `5xx` is an attempt; other `4xx` (e.g. `404`) is the answer.
 * **Pacing:** each upstream is one queue with its own slot, independent of the model accounts, so a batch of 500 lookups is one paced stream and delays no model call. `normal` and `idle` keep 20 % of the pace free for `interactive` (a 1.5 s interval runs at about 1.9 s). `GET /capacity` reports upstreams under `by_upstream`, outside the model totals.
 * **Identification:** calls carry `User-Agent: Lintello/1.0 (self-hosted API queue)`. The operator can set `INTELLO_USER_AGENT` to add a contact address, which Open Library and Wikimedia ask for from heavy users.
 
@@ -266,6 +287,8 @@ Each account entry also gives `held_until` with its `held_reason` (`429` = busy 
 * `calls`: what the limits allow (smallest of the request and token limits, rolling windows giving units back as they leave, fixed windows refilling at their reset time, intervals ticking; a hold, the adaptive back-off's safe interval and one-call-at-a-time cap it further). `limited_by` says which limit binds.
 * `committed`: queued work of **all clients**, assigned the way the matcher assigns it (cheapest sufficient model first), so two clients do not plan on the same slack.
 * `free`: `calls - committed`, also limited by what is left of an account's shared budget. Models of one account share its budget, so per-model and per-tier figures are each a maximum and must not be added up; `totals` counts every account once. `totals.queued_not_covered` is queued work the horizon cannot cover.
+* `by_provider`: the same per provider, with its declared `trains_on_inputs`; these figures do add up to `totals`.
+* `&data=no_training` counts only what a task with that data policy may use (default `data=any`), so the cost of the policy is the difference between two numbers.
 
 Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only returns the same answer. It is an estimate (one call per task, no new submissions, no retries); idle mode spends what interactive and normal work leave, so `free` is an upper bound for an idle backfill. Pick `expires_at` from it: if `free` for your tier over 24 h is 300 and you have 400 items, about 100 will expire.
 

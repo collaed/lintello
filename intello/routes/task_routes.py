@@ -193,20 +193,23 @@ CAP_TTL_S = 45
 
 
 @router.get("/capacity")
-async def capacity(within: float = 3600, tokens_per_call: int = 1500):
+async def capacity(within: float = 3600, tokens_per_call: int = 1500, data: str = "any"):
     """How many calls the free tiers can serve in the next `within` seconds (default 1 h, max 7 days), per tier and
-    per model, split into `committed` (spoken for by queued work, all clients) and `free`. Cached for 45 s;
+    per model, split into `committed` (spoken for by queued work, all clients) and `free`. `data=no_training`
+    counts only what a task with that data policy may use. Cached for 45 s;
     `computed_at` says how fresh it is, so there is no point polling faster."""
     from .. import capacity as cap
     if not 60 <= within <= 7 * 86400:
         raise TaskError(422, "invalid_task", "within must be 60 to 604800 seconds")
     if not 1 <= tokens_per_call <= 2_000_000:
         raise TaskError(422, "invalid_task", "tokens_per_call must be 1 to 2000000")
+    if data not in ("any", "no_training"):
+        raise TaskError(422, "invalid_task", "data must be any or no_training")
     st = _store()
-    key = (id(st), round(within), tokens_per_call)
+    key = (id(st), round(within), tokens_per_call, data)
     hit = _CAP_CACHE.get(key)
     if not hit or st.clock() - hit["computed_at"] >= CAP_TTL_S:
-        hit = _CAP_CACHE[key] = cap.forecast(st, state["gate"], state["perf"], within, tokens_per_call)
+        hit = _CAP_CACHE[key] = cap.forecast(st, state["gate"], state["perf"], within, tokens_per_call, data=data)
     return {**hit, "computed_at": iso(hit["computed_at"]), "age_s": round(st.clock() - hit["computed_at"], 1),
             "cache_ttl_s": CAP_TTL_S}
 
@@ -300,7 +303,8 @@ async def performance(model: str = None, kind: str = None):
 
 @router.post("/tasks/{task_id}/feedback")
 async def feedback(task_id: str, request: Request):
-    """Optional quality signal, {"score": 0..1}; below 0.5 counts as a failure at that input size."""
+    """Optional quality signal, {"score": 0..1}; below 0.5 counts as a failure at that input size and drops the
+    answer from the client's result cache."""
     c = _client(request)
     if not _store().get(c["client_id"], task_id):
         raise TaskError(404, "not_found", "no such task")
@@ -310,6 +314,8 @@ async def feedback(task_id: str, request: Request):
             raise ValueError
     except (KeyError, ValueError, TypeError):
         raise TaskError(422, "invalid_task", "score must be a number between 0 and 1")
+    if score < 0.5:
+        _store().drop_cached(c["client_id"], [task_id])
     return {"runs_updated": state["perf"].feedback(task_id, score)}
 
 

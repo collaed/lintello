@@ -31,6 +31,7 @@ class Perf:
     def __init__(self, registry, db_path=None, clock=time.time):
         self.reg, self.db_path, self.clock = registry, db_path or DB_PATH, clock
         self._cache: dict = {}
+        self._fit: dict = {}
         with self._db() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, model TEXT NOT NULL, task_id TEXT,
@@ -57,11 +58,13 @@ class Perf:
                       "VALUES (?,?,?,?,?,?,?,?)",
                       (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome))
         self._cache.pop(model, None)
+        self._fit.pop((model, kind), None)
 
     def feedback(self, task_id: str, score: float) -> int:
         with self._db() as c:
             n = c.execute("UPDATE runs SET score=? WHERE task_id=?", (float(score), task_id)).rowcount
         self._cache.clear()
+        self._fit.clear()
         return n
 
     def _rows(self, model):
@@ -118,6 +121,24 @@ class Perf:
         if len(sc) < min_samples:
             return None
         return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc)}
+
+    def fitness(self, model: str, kind: str, min_samples: int = 5) -> float | None:
+        """One number for the choice of model: share of usable answers x mean client score for this task kind, or None
+        below min_samples answered runs. A model without enough scores counts at the kind's average score, so it is
+        neither favoured nor penalised. Provider outages (server, timeout) say nothing about quality and are left out."""
+        hit = self._fit.get((model, kind))
+        if hit and self.clock() - hit[0] < 60:
+            return hit[1]
+        since = self.clock() - WINDOW_DAYS * 86400
+        with self._db() as c:
+            n, ok, scored, score = c.execute(
+                "SELECT COUNT(*), SUM(outcome='ok'), COUNT(score), AVG(score) FROM runs WHERE model=? AND kind=? "
+                "AND ts>? AND outcome IN ('ok','invalid_output','empty')", (model, kind, since)).fetchone()
+            if n >= min_samples and scored < min_samples:
+                score = c.execute("SELECT AVG(score) FROM runs WHERE kind=? AND ts>?", (kind, since)).fetchone()[0]
+        val = None if n < min_samples else ok / n * (1.0 if score is None else score)
+        self._fit[(model, kind)] = (self.clock(), val)
+        return val
 
     def ceiling(self, model: str) -> int | None:
         """Largest input (tokens) the model has handled reliably, or None when there is no evidence."""

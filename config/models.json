@@ -473,7 +473,10 @@
    ],
    "limits_source": "declared",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   },
   "gemini-3.1-pro": {
    "provider": "google",
@@ -1417,7 +1420,8 @@
     }
    ],
    "cache_ttl_s": 604800,
-   "note": "Project Gutenberg catalogue; slow, sometimes unreachable"
+   "note": "Project Gutenberg catalogue; slow, sometimes unreachable",
+   "timeout_s": 90
   },
   "itunes": {
    "base_url": "https://itunes.apple.com",
@@ -1460,6 +1464,126 @@
     ]
    },
    "note": "GraphQL, queries only; the key is sent as the authorization header"
+  },
+  "viaf": {
+   "base_url": "https://viaf.org",
+   "path_prefix": "/viaf/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 2592000,
+   "note": "author authority; /viaf/AutoSuggest?query=, /viaf/search?query=<CQL>, /viaf/<id> (a cluster can be 1 MB)"
+  },
+  "internet-archive": {
+   "base_url": "https://archive.org",
+   "path_prefix": [
+    "/advancedsearch.php",
+    "/metadata/"
+   ],
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "search (fl=identifier,title and output=json) and item metadata; no downloads"
+  },
+  "inventaire": {
+   "base_url": "https://inventaire.io",
+   "path_prefix": [
+    "/api/search",
+    "/api/entities"
+   ],
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "community book metadata on Wikidata ids"
+  },
+  "bookbrainz": {
+   "base_url": "https://api.bookbrainz.org",
+   "path_prefix": "/1/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "community book metadata; /1/search?q=&type=work"
+  },
+  "librivox": {
+   "base_url": "https://librivox.org",
+   "path_prefix": "/api/feed/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "public-domain audiobooks; add format=json"
+  },
+  "standard-ebooks-new": {
+   "base_url": "https://standardebooks.org",
+   "path_prefix": "/feeds/atom/new-releases",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 5
+    }
+   ],
+   "cache_ttl_s": 86400,
+   "note": "public Atom feed of the latest releases only"
+  },
+  "standard-ebooks": {
+   "base_url": "https://standardebooks.org",
+   "path_prefix": "/feeds/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "key_required": true,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Basic ",
+    "env": [
+     "STANDARD_EBOOKS_BASIC"
+    ]
+   },
+   "note": "full OPDS catalogue, for members of their Patrons Circle only; the variable holds base64('email:')"
   }
  }
 }

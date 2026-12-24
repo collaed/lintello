@@ -24,6 +24,7 @@ services:
       - NVIDIA_API_KEY
       - NVIDIA_API_KEY_2   # same NVIDIA account as the first: a fallback, not a second quota
       - HARDCOVER_API_KEY
+      - STANDARD_EBOOKS_BASIC
       - INTELLO_USER_AGENT=${INTELLO_USER_AGENT:-Lintello/1.0 (self-hosted API queue)}
       - INTELLO_TASK_AUTH=${INTELLO_TASK_AUTH:-trust}
     volumes:

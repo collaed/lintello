@@ -68,7 +68,8 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
     return model_calls, acct_calls, why
 
 
-def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | None = None) -> dict:
+def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | None = None, data: str = "any") -> dict:
+    """`data="no_training"` reports only the providers such a task may use; queued work is still assigned over all."""
     now = store.clock() if now is None else now
     cands = store.reg.candidates(store.env)
     http = {c.account.name for c in cands if c.model.kind == "http"}
@@ -107,6 +108,15 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
                 break
         else:
             uncovered += 1
+    cands = [c for c in cands if store.reg.filter_reason({"data": data}, c) is None]
+    shown = {c.account.name: c.model.provider for c in cands if c.account.name not in http}
+    by_provider = {}
+    for a, prov in shown.items():
+        p = by_provider.setdefault(prov, {"trains_on_inputs": store.reg.data_policy(prov)["trains_on_inputs"],
+                                          "calls": 0, "committed": 0, "free": 0})
+        p["calls"] += acct_total[a]
+        p["committed"] += sum(committed[c.key] for c in cands if c.account.name == a)
+        p["free"] += acct_left[a]
     by_model, tier_acct = {}, {}
     for c in cands:
         a = c.account.name
@@ -129,12 +139,12 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
     upstreams = {n[3:]: {k: by_model[n][k] for k in ("calls", "committed", "free", "limited_by")}
                  for n in list(by_model) if n in http}
     by_model = {n: m for n, m in by_model.items() if n not in http}
-    tot = {"calls": sum(n for a, n in acct_total.items() if a not in http),
+    tot = {"calls": sum(acct_total[a] for a in shown),
            "committed": sum(m["committed"] for m in by_model.values()),
-           "free": sum(n for a, n in acct_left.items() if a not in http)}
-    return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc,
+           "free": sum(acct_left[a] for a in shown)}
+    return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc, "data": data,
             "totals": {**tot, "queued_not_covered": uncovered, "queued_due_after_horizon": beyond},
-            "by_tier": by_tier, "by_model": by_model, "by_upstream": upstreams,
+            "by_provider": by_provider, "by_tier": by_tier, "by_model": by_model, "by_upstream": upstreams,
             "notes": ["models of one account share its budget, so by_model and by_tier figures are each a maximum and "
                       "must not be added up; totals counts every account once",
                       "calls = what the limits allow in the horizon (the smallest of request and token limits); "

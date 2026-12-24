@@ -29,6 +29,8 @@ BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
 PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
+QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
+RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
 
 
 def iso(ts):
@@ -60,6 +62,7 @@ class TaskStore:
         self._resolver = resolver  # test hook for netsafe
         self.perf = None           # optional Perf: learned per-model context ceilings
         self.canary = canary.Canary(gate)   # daily check per model; blocks the ones that fail
+        self.slot_free = lambda cand: True   # the worker tells which accounts have a call slot open
         self._guarantee: dict = {}  # candidate key -> last starvation-guard use
         self._init()
 
@@ -118,7 +121,9 @@ class TaskStore:
             self._add_columns(c, "clients", {"policy": "TEXT"})
             self._add_columns(c, "tasks", {
                 "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
-                "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL"})
+                "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL",
+                "cache_key": "TEXT", "cache_keep": "INTEGER DEFAULT 0"})
+            self._add_columns(c, "http_cache", {"model": "TEXT", "keep": "INTEGER DEFAULT 0"})
             self._pins = {(r["client_id"], r["grp"]): r["model"] for r in c.execute("SELECT * FROM groups")}
 
     @staticmethod
@@ -310,11 +315,11 @@ class TaskStore:
         if not up:
             raise TaskError(422, "unknown_upstream", f"unknown upstream {name!r}", known=sorted(self.reg.upstreams))
         method, path = str(req.get("method", "GET")).upper(), str(req.get("path", ""))
-        prefix = up.get("path_prefix", "/")
+        prefix = up.get("path_prefix", "/")      # one, or a list of alternatives
         allowed = up.get("methods", ["GET"])
         if method not in allowed:
             raise TaskError(422, "invalid_task", f"request.method for {name} must be one of {allowed}")
-        if (not path.startswith(prefix) or ".." in path or "@" in path or "//" in path
+        if (not path.startswith(tuple(prefix) if isinstance(prefix, list) else prefix) or ".." in path or "@" in path or "//" in path
                 or "\\" in path or "?" in path or "#" in path):
             raise TaskError(422, "invalid_task", f"request.path must start with {prefix} (put parameters in request.query)")
         q = req.get("query") or {}
@@ -418,7 +423,12 @@ class TaskStore:
         sysm = body.get("system")
         if sysm is not None and (not isinstance(sysm, str) or len(sysm) > MAX_INPUT_CHARS):
             raise TaskError(422, "invalid_task", "system must be a string")
-        return {"kind": str(body.get("kind") or "task"), "key": body.get("key"), "prompt": body["prompt"],
+        cache = body.get("cache", False)
+        if not http and cache not in (True, False, None, "keep"):
+            raise TaskError(422, "invalid_task", 'cache must be true, false or "keep"')
+        if not http and cache and ref:
+            raise TaskError(422, "invalid_task", "cache needs inline input.text: the text behind input.ref can change")
+        return {"cache": None if http else cache, "kind": str(body.get("kind") or "task"), "key": body.get("key"), "prompt": body["prompt"],
                 "group": grp.strip() if grp else None, "affinity": "none" if http else aff, "affinity_wait_s": aw,
                 "min_quality": mq, "temperature": temp, "system": sysm or None,
                 "task_filters": self._parse_filters(body, "task"),
@@ -465,26 +475,35 @@ class TaskStore:
                     raise TaskError(409, "task_running", "cannot replace a running task")
                 c.execute("DELETE FROM tasks WHERE task_id=?", (old["task_id"],))
             tid = "tsk_" + uuid.uuid4().hex[:20]
+            ck = self._model_cache_key(t) if t["cache"] else None
             c.execute("""INSERT INTO tasks (task_id, client_id, kind, key, status, priority, mode, prompt, input_text,
                 input_ref, needs, min_tier, context_tokens, max_cost_usd, max_attempts, output, callback, metadata,
                 payload_hash, not_before, expires_at, queued_at, filters, grp, affinity, affinity_wait_s, min_quality,
-                system, temperature)
-                VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                system, temperature, cache_key, cache_keep)
+                VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (tid, client["client_id"], t["kind"], t["key"], t["priority"], t["mode"], t["prompt"],
                        t["input_text"], t["input_ref"], json.dumps(t["needs"]), t["min_tier"], t["context_tokens"],
                        t["max_cost_usd"], t["max_attempts"], json.dumps(t["output"]), json.dumps(t["callback"]),
                        json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now,
                        json.dumps(t["filters"]), t["group"], t["affinity"], t["affinity_wait_s"], t["min_quality"],
-                       t["system"], t["temperature"]))
+                       t["system"], t["temperature"], ck, int(t["cache"] == "keep")))
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             self._event(c, row, now)
             hit = c.execute("SELECT * FROM http_cache WHERE client_id=? AND h=? AND expires_at>?",
-                            (client["client_id"], self._cache_key(t["input_text"]), now)).fetchone() \
-                if body.get("upstream") and body.get("cache", True) else None
-            if hit:                      # same request by the same client within the upstream's TTL: no call, no quota
+                            (client["client_id"], ck or self._cache_key(t["input_text"]), now)).fetchone() \
+                if ck or (body.get("upstream") and body.get("cache", True)) else None
+            if hit and ck and t["affinity"] == "require":       # one job, one model: also for answers from the cache
+                pin = self._pin(row)
+                if pin is None and hit["model"] in {x.model.name for x in left}:
+                    self._set_pin(c, client["client_id"], t["group"], hit["model"])
+                elif pin != hit["model"]:
+                    hit = None
+            if hit:                      # same request by the same client while the answer is kept: no call, no quota
+                if t["cache"] == "keep":
+                    c.execute("UPDATE http_cache SET keep=1 WHERE client_id=? AND h=?", (client["client_id"], ck))
                 self._finish(c, row, "done", now, json.loads(hit["result"]),
                              {"input_tokens": 0, "output_tokens": 0, "cached": True, "cached_at": iso(hit["stored_at"])},
-                             f"up:{body['upstream']}")
+                             hit["model"] or f"up:{body['upstream']}")
                 row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             return 202, self._view(row)
 
@@ -496,8 +515,22 @@ class TaskStore:
         """Remember an upstream answer for this client only: another client's input is not disclosed by a hit."""
         now = self.clock()
         with self._db() as c:
-            c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?)",
+            c.execute("INSERT OR REPLACE INTO http_cache (client_id, h, result, stored_at, expires_at) VALUES (?,?,?,?,?)",
                       (row["client_id"], self._cache_key(row["input_text"]), json.dumps(result), now, now + ttl_s))
+
+    @staticmethod
+    def _model_cache_key(t: dict) -> str:
+        """Everything that decides the answer or who may give it. The text itself is not stored, only this hash."""
+        d = {k: t[k] for k in ("kind", "prompt", "input_text", "system", "temperature", "output", "needs", "min_tier",
+                               "context_tokens", "max_cost_usd", "min_quality", "filters")}
+        return "m:" + hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+
+    def drop_cached(self, client_id: str, task_ids: list, keep_too: bool = True):
+        with self._db() as c:
+            for tid in task_ids:
+                c.execute("""DELETE FROM http_cache WHERE client_id=? AND (? OR keep=0) AND h=(
+                    SELECT cache_key FROM tasks WHERE task_id=? AND client_id=? AND status='done')""",
+                          (client_id, keep_too, tid, client_id))
 
     def validate(self, client: dict, body: dict) -> dict:
         """Dry run of submit: nothing is stored. Shows what the task would be normalised to, which models
@@ -651,6 +684,7 @@ class TaskStore:
                 cur = c.execute("""UPDATE tasks SET acked=1, result=NULL, input_text=NULL WHERE task_id=? AND client_id=?
                     AND status IN ('done','failed','expired','cancelled')""", (tid, client_id))
                 n += cur.rowcount
+        self.drop_cached(client_id, task_ids, keep_too=False)
         return n
 
     # ---- state transitions (worker) ------------------------------------
@@ -700,7 +734,12 @@ class TaskStore:
     def complete(self, task_id: str, result: dict, usage: dict, model: str):
         with self._db() as c:
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
-            self._finish(c, r, "done", self.clock(), result=result, usage=usage, model=model)
+            now = self.clock()
+            self._finish(c, r, "done", now, result=result, usage=usage, model=model)
+            if r["cache_key"]:
+                c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?,?,?)",
+                          (r["client_id"], r["cache_key"], json.dumps(result), now, now + RESULT_CACHE_S, model,
+                           r["cache_keep"]))
 
     def fail(self, task_id: str, code: str, message: str, retryable: bool = False):
         with self._db() as c:
@@ -842,7 +881,7 @@ class TaskStore:
                                  0 if TIERS[cand.model.tier] == self.lowest_tier(r) else 1, r["queued_at"]))
         for r in elig:
             if (self.gate_allows(r, cand, now) and not self._prefer_waits(r, cand, now)
-                    and not self._outpaced(r, cand, now)):
+                    and not self._outpaced(r, cand, now) and not self._outclassed(r, cand, now)):
                 return r
         return None
 
@@ -893,6 +932,30 @@ class TaskStore:
             lat = self.perf.latency(other.model.name)
             if (lat and lat["p50_s"] * SLOW_FACTOR < mine["p50_s"] and mine["p50_s"] - lat["p50_s"] >= SLOW_GAP_S
                     and self.gate_allows(r, other, now)):
+                return True
+        return False
+
+    def _outclassed(self, r, cand, now) -> bool:
+        """Step aside when another model that is free right now has clearly better results for this kind of task
+        (perf.fitness). The gap needed grows with every tier up, so a larger model must earn its scarcer calls.
+        When the better model is busy or out of quota this one runs: quality decides who goes first, it blocks nobody."""
+        if cand.model.kind != "llm" or not self.perf or self._pin(r) == cand.model.name:
+            return False
+        if r["mode"] == "interactive" and now - r["queued_at"] >= SLOW_GRACE_S:
+            return False
+        mine = self.perf.fitness(cand.model.name, r["kind"])
+        if mine is None:
+            return False                 # no evidence yet: it keeps its chance
+        for other in self.reg.candidates(self.env):
+            if other.model.kind != "llm" or other.model.name == cand.model.name:
+                continue
+            fit = self.perf.fitness(other.model.name, r["kind"])
+            steps = max(0, TIERS[other.model.tier] - TIERS[cand.model.tier])
+            # an `other` that would itself step aside for a faster model (_outpaced) is not worth waiting for
+            if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and self.slot_free(other)
+                    and self.static_ok(r, other) and not self._prefer_waits(r, other, now)
+                    and self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now).allowed
+                    and not self._outpaced(r, other, now)):
                 return True
         return False
 
@@ -965,7 +1028,8 @@ class TaskStore:
             rows.append({"candidate": cand.key, "tier": cand.model.tier, "can_run_now": d.allowed and not waits,
                          "reasons": d.reasons + (["waiting for the group's pinned model (affinity: prefer)"] if waits else []),
                          "retry_at": iso(r["queued_at"] + r["affinity_wait_s"]) if waits else iso(d.wait_until),
-                         "source": d.source})
+                         "source": d.source,
+                         "fitness": self.perf.fitness(cand.model.name, r["kind"]) if self.perf else None})
             if waits:
                 soonest = min(soonest or 1e18, r["queued_at"] + r["affinity_wait_s"])
             if d.wait_until and (soonest is None or d.wait_until < soonest):

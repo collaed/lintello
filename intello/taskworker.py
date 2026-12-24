@@ -55,7 +55,8 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
 
 def parse_output(text: str, output: dict):
     """(ok, result dict or error message)."""
-    text = re.sub(r"^\s*<(think|thought|thinking)>.*?</\1>\s*", "", text, flags=re.S)   # some models leak their reasoning
+    # some models leak their reasoning; without a closing tag max_tokens ran out before the answer began
+    text = re.sub(r"^\s*<(think|thought|thinking)>.*?(</\1>\s*|\Z)", "", text, flags=re.S)
     if output["format"] == "text":
         return (True, {"text": text}) if text.strip() else (False, "empty answer")
     t = text.strip()
@@ -71,6 +72,15 @@ def parse_output(text: str, output: dict):
         except jsonschema.ValidationError as e:
             return False, f"schema mismatch: {e.message}"
     return True, {"json": val}
+
+
+def _graphql_limited(text) -> bool:
+    """GraphQL APIs report throttling as HTTP 200 with an `errors` array."""
+    try:
+        errors = json.loads(text).get("errors") or []
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return bool(re.search(r"rate.?limit|too many requests|throttl", json.dumps(errors), re.I))
 
 
 class TooLarge(Exception):
@@ -93,6 +103,7 @@ class Worker:
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
+        store.slot_free = lambda c: self.busy.get(c.account.name, 0) < c.account.max_concurrency
         self._stop = False
         self._probing = False
 
@@ -111,8 +122,8 @@ class Worker:
         return r.text
 
     # ---- one task ------------------------------------------------------
-    async def _default_http(self, method, url, params, body, headers, form=None):
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False, transport=self.http_transport) as c:
+    async def _default_http(self, method, url, params, body, headers, form=None, timeout=30):
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=self.http_transport) as c:
             async with c.stream(method, url, params=params, json=body, data=form, headers=headers) as r:
                 buf = bytearray()
                 async for part in r.aiter_bytes():
@@ -131,6 +142,8 @@ class Worker:
         url, method = up["base_url"].rstrip("/") + spec["path"], spec["method"]
         home = urlsplit(url).hostname
         extra = {"form": spec["form"]} if spec.get("form") is not None else {}
+        if up.get("timeout_s"):
+            extra["timeout"] = up["timeout_s"]
         for _ in range(5):
             status, h, data = await self.http(method, url, params, spec["body"], headers, **extra)
             loc = h.get("location") or h.get("Location")
@@ -171,10 +184,11 @@ class Worker:
             self.gate.failed(cand, None, "timeout")
             return self._attempt_failed(tid, "provider_error", type(e).__name__)
         low = text[:400].lower() if isinstance(text, str) else ""
-        if status == 429 or (status == 403 and ("quota" in low or "ratelimit" in low or "rate limit" in low)):
-            wait = parse_duration((h.get("retry-after") or h.get("Retry-After"))) or (60 if status == 429 else 3600)
+        in_body = up.get("graphql_read_only") and _graphql_limited(text)
+        if status == 429 or in_body or (status == 403 and ("quota" in low or "ratelimit" in low or "rate limit" in low)):
+            wait = parse_duration((h.get("retry-after") or h.get("Retry-After"))) or (3600 if status == 403 else 60)
             self.gate.failed(cand, wait, str(status))
-            self.gate.hold(cand, now() + wait, str(status))
+            self.gate.hold(cand, now() + wait, "rate limit in answer" if in_body else str(status))
             return s.retry_later(tid, 0, count_attempt=False)
         if status >= 500:
             self.gate.failed(cand, None, f"HTTP {status}")
@@ -224,7 +238,10 @@ class Worker:
                                                     "output_tokens": res.output_tokens}, cand.model.name)
                 if out["format"] != "json":
                     break
-            self._attempt_failed(tid, "invalid_output", parsed)
+            if parsed == "empty answer" and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):
+                # nothing to deliver: the model's fault, so another model tries at once and no attempt is used
+                return s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
+            self._attempt_failed(tid, "invalid_output", parsed, row=row, out=out, cand=cand)
         except llmcall.ProviderError as e:
             if e.headers:
                 self.gate.observe(cand, e.headers)

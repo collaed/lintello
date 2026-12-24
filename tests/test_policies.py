@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from test_tasks import Env, T0  # noqa: E402
+from test_tasks import BODY, Env, T0  # noqa: E402
 from intello import llmcall, tasks  # noqa: E402
 
 LIM = [{"unit": "requests", "amount": 100, "per": "day", "mode": "rolling"}]
@@ -386,3 +386,158 @@ def test_capacity_does_not_count_an_account_parked_for_auth_even_if_the_hold_lap
     assert f["by_model"]["mid"]["calls"] == 0
     e.gate.hold(cand(e, "small"), T0 + 600, "429")                   # a short 429 hold does lapse inside the horizon
     assert capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)["by_model"]["small"]["calls"] > 0
+
+
+# ---- quality in the choice of model ----------------------------------------
+def seed(e, model, kind="write", ok=6, bad=0, score=None):
+    for i in range(ok + bad):
+        tid = f"{model}-{kind}-{i}-{score}"
+        e.perf.record(model, 100, "ok" if i < ok else "invalid_output", 1.0, 5, tid, kind)
+        if score is not None:
+            e.perf.feedback(tid, score)
+
+
+def used(e, **kw):
+    _, t = e.submit(**{"kind": "write", "mode": "interactive", "key": None, **kw})
+    e.run(e.cycle())
+    return e.store.row(t["task_id"])["model_used"]
+
+
+def test_a_clearly_better_free_model_goes_first():
+    e = env3()
+    assert used(e) == "small"                                    # no evidence: the smallest model, as before
+    seed(e, "small", score=0.5)
+    seed(e, "mid", score=0.95)
+    assert used(e) == "mid"
+
+
+def test_quality_is_blended_with_cost_and_never_blocks():
+    e = env3()
+    seed(e, "small", score=0.8)
+    seed(e, "mid", score=0.95)                                   # +0.15 does not pay for one tier up (needs 0.2)
+    assert used(e) == "small"
+    e = env3()
+    seed(e, "small", score=0.2)
+    seed(e, "mid", score=0.95)
+    e.gate.hold(cand(e, "mid"), e.t[0] + 3600, "429")
+    assert used(e) == "small"                                    # the better one has no slot: this one runs
+
+
+def test_unscored_models_keep_their_chance_and_do_not_displace_scored_ones():
+    e = env3()
+    seed(e, "mid", score=0.95)
+    assert used(e) == "small"                                    # small has no runs at all
+    e = env3()
+    seed(e, "small", score=0.7)
+    seed(e, "mid")                                               # runs, but no scores: counted at the kind's average
+    assert used(e) == "small"
+
+
+def test_a_model_whose_answers_are_unusable_steps_aside_without_any_client_score():
+    e = env3()
+    seed(e, "small", ok=0, bad=6)
+    seed(e, "mid")
+    assert used(e) == "mid"
+    assert used(e, key="other", prompt="p2", models=["small"]) == "small"   # an explicit choice is respected
+
+
+def test_quality_and_speed_never_make_two_models_wait_for_each_other():
+    e = env3()
+    for i in range(6):
+        e.perf.record("small", 100, "ok", 0.5, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 30.0, 5, f"m{i}", "write")
+        e.perf.feedback(f"s{i}", 0.3)
+        e.perf.feedback(f"m{i}", 1.0)
+    assert used(e) == "small"                                    # interactive: the slow model yields, the fast one runs
+
+
+# ---- empty answers -----------------------------------------------------------
+def test_an_empty_answer_moves_to_another_model_without_using_an_attempt():
+    async def reply(c, messages, max_tokens):
+        return llmcall.CallResult("<thought>* Topic: rain, cut off" if c.model.name == "small" else "fine", 10, 0, {})
+    e = env3(caller=reply)
+    _, t = e.submit(mode="interactive", max_attempts=1)
+    e.run(e.cycle())
+    e.run(e.cycle())
+    r = e.store.get(e.client["client_id"], t["task_id"])
+    assert (r["status"], r["model_used"], r["attempts"]) == ("done", "mid", 1)
+
+
+# ---- result cache for model tasks ------------------------------------------
+def cenv():
+    e = env3()
+
+    async def reply(c, messages, max_tokens, temperature=None):
+        e.calls.append(c.model.name)
+        return llmcall.CallResult("An answer.", 50, 10, {})
+    e.worker.caller = reply
+    return e
+
+
+def view(e, t, client=None):
+    return e.store.get((client or e.client)["client_id"], t["task_id"])
+
+
+def test_model_cache_is_opt_in_per_client_and_keyed_on_the_whole_request():
+    e = cenv()
+    kw = dict(mode="interactive", system="s", temperature=0.2)
+    _, a = e.submit(key=None, cache=True, **kw)
+    e.run(e.cycle())
+    calls = len(e.calls)
+    _, b = e.submit(key=None, cache=True, **kw)
+    assert b["status"] == "done" and b["usage"]["cached"] and b["result"] == view(e, a)["result"]
+    assert b["model_used"] == view(e, a)["model_used"]
+    for other in ({"temperature": 0.3}, {"system": "z"}, {"cache": False}, {"providers": ["p1"]},
+                  {"output": {"format": "text", "max_tokens": 99}}, {"prompt": "another"}):
+        assert e.submit(**{**kw, "key": None, "cache": True, **other})[1]["status"] == "queued", other
+    assert e.store.submit(e.store.ensure_client("someone-else"), {**BODY, "key": None, "cache": True, **kw})[1]["status"] == "queued"
+    assert len(e.calls) == calls
+    e.t[0] += tasks.RESULT_CACHE_S + 1
+    assert e.submit(key=None, cache=True, **kw)[1]["status"] == "queued"
+
+
+def test_ack_drops_the_cached_copy_unless_kept_and_a_bad_score_always_does():
+    for mode, after_ack in ((True, "queued"), ("keep", "done")):
+        e = cenv()
+        _, a = e.submit(key=None, cache=mode, mode="interactive")
+        e.run(e.cycle())
+        e.store.ack(e.client["client_id"], [a["task_id"]])
+        assert e.submit(key=None, cache=mode, mode="interactive")[1]["status"] == after_ack
+    e.store.drop_cached(e.client["client_id"], [a["task_id"]])          # what feedback below 0.5 does
+    assert e.submit(key=None, cache="keep", mode="interactive")[1]["status"] == "queued"
+
+
+def test_a_cached_answer_does_not_break_a_group_that_requires_one_model():
+    e = cenv()
+    kw = dict(mode="interactive", cache="keep", affinity="require")
+    e.submit(key=None, group="g1", **kw)
+    e.run(e.cycle())                                                    # small answers
+    assert e.submit(key=None, group="g2", **kw)[1]["pinned_model"] == "small"     # the hit pins the new group
+    e.store.pin_group(e.client["client_id"], "g3", "big")
+    assert e.submit(key=None, group="g3", **kw)[1]["status"] == "queued"
+
+
+def test_cache_values_are_validated():
+    e = env3()
+    assert err(e, cache="yes").status == 422
+    assert err(e, cache=True, input={"ref": "http://192.168.3.5/x"}).status == 422
+
+
+# ---- capacity per data policy ----------------------------------------------
+def test_capacity_for_one_data_policy_is_a_subset_and_by_provider_adds_up():
+    e = env3()
+    from intello import capacity
+    full = capacity.forecast(e.store, e.gate, e.perf, 86400)
+    safe = capacity.forecast(e.store, e.gate, e.perf, 86400, data="no_training")
+    assert full["totals"]["calls"] == 300 and safe["totals"]["calls"] == 100
+    assert set(safe["by_model"]) == {"small"} and set(safe["by_provider"]) == {"p1"}
+    assert sum(p["calls"] for p in full["by_provider"].values()) == 300
+
+
+def test_keep_on_a_hit_keeps_an_answer_that_was_stored_until_ack():
+    e = cenv()
+    e.submit(key=None, cache=True, mode="interactive")
+    e.run(e.cycle())
+    _, b = e.submit(key=None, cache="keep", mode="interactive")
+    e.store.ack(e.client["client_id"], [b["task_id"]])
+    assert e.submit(key=None, cache="keep", mode="interactive")[1]["status"] == "done"

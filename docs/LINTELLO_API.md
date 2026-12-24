@@ -220,11 +220,11 @@ Delivery is at-least-once, 10 s timeout, retried after 30 s, 2 min, 10 min, 1 h,
 
 ## 7. Any API behind the same throttle (upstream tasks)
 
-Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL, allowed `path_prefix`, methods, headers, how the key is attached, quota rules, cache time). `GET /ping` lists those that are ready to use.
+Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL, allowed `path_prefix`, methods, headers, how the key is attached, quota rules, cache time). `GET /ping` lists those that are ready under `upstreams`, and those waiting for a key (with the variable the operator must set) under `upstreams_missing_key`.
 
 | Upstream | `path` starts with | Paced at | Cache | Notes |
 |---|---|---|---|---|
-| `google-books` | `/books/v1/` | 1000/day, 100/min | 7 d | **needs a key** (`GOOGLE_BOOKS_API_KEY`, a project with the Books API enabled) |
+| `google-books` | `/books/v1/` | 1000/day, 100/min | 7 d | key configured |
 | `open-library` | `/` | 1.5 s | 7 d | search, ISBN, works, authors |
 | `open-library-covers` | `/` | 1.5 s | 7 d | binary; `?default=false` gives a 404 instead of a blank image |
 | `loc-sru` | `/LCDB` | 2 s | 7 d | XML |
@@ -239,7 +239,9 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
  "request": {"method": "GET", "path": "/isbn/9780140328721.json", "query": {}}}
 ```
 
-* **Request:** `method`, `path`, `query`, and for a `POST` either `body` (JSON) or `form` (form fields). You cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`, `#`), and the key is never returned. An upstream that needs a key it does not have answers `422 no_capable_model` at submit.
+A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request": {"method": "POST", "path": "/v1/graphql", "body": {"query": "{ books(limit: 1) { title } }"}}}`.
+
+* **Request:** `method`, `path`, `query`, and for a `POST` either `body` (JSON) or `form` (form fields). You cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`, `#`), and the key is never returned. An upstream that needs a key it does not have answers `422 no_capable_model` with `failed_constraint: "key"`, `reason: "missing_key"` and the variable name.
 * **Result:** `{"http": {"status": 200, "json": {...}}}`, or `"text"` for XML and plain text. A **binary** answer gives `{"content_type", "bytes", "content_url"}`; fetch the bytes from `content_url` (`GET /tasks/{id}/content`, same client). Over 5 MB the task fails with `response_too_large`.
 * **Redirects** are followed on the upstream's own host and on the hosts its entry allows (covers go to `archive.org`), without the credential when the host changes. Any other redirect is returned to you as the answer.
 * **Cache, per client:** a `200` on a `GET` is kept for the time above. The same request by the same client is then `done` in the submit response itself, with `usage.cached: true` and `cached_at`, no call and no quota. `"cache": false` on the task forces a fresh call. Another client's identical request is a separate call: a hit would disclose what the first one asked.
@@ -312,7 +314,7 @@ HTTP body: `{"error": {"code", "message", …}}`.
 
 ## 12. Current deployment notes
 
-- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
+- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), NVIDIA (hosted trial models; terms are for evaluation, limits unpublished), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
 - Declared limits and reset times are unverified except where `source` is `header` (Groq). Google and OpenRouter send no rate-limit headers, so their counts are local.
 - The header probe makes one 1-token call per LLM account every 6 hours (`INTELLO_PROBE_HOURS`, 0 = off).
 - The old synchronous routes report their usage and provider headers to the same gate when the full application runs; the lean deployment has no synchronous routes.

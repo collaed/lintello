@@ -66,6 +66,13 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | gemini-3.8-flash | `gemini-3.8-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | on probation; assumed 100 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute; 250000 tok/minute |
 | gemma-4-31b-it@google | `gemma-4-31b-it` | medium | 262k | 32k | json, text, vision | google-1, google-2 | 250 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute rolling; 250000 tok/minute rolling |
 | gemini-3.1-pro | `gemini-3.1-pro-preview` | large | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 50 req/day fixed (reset 00:00 America/Los_Angeles); 5 req/minute rolling; 250000 tok/minute rolling |
+| nemotron-3.5-super-vl@nv | `nvidia/nemotron-3.5-super-vl-120b-a12b` | large | 262k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
+| nemotron-3.5-lightning@nv | `nvidia/nemotron-3.5-lightning-30b-a3b` | medium | 262k | 32k | json, reasoning, text, tools | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
+| nemotron-3-nano-omni@nv | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | medium | 256k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
+| qwen4-35b-a3b@nv | `qwen/qwen4-35b-a3b` | medium | 262k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
+| inkling-2-small@nv | `thinkingmachines/inkling-2-small` | medium | 262k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
+| inkling-2-mini@nv | `thinkingmachines/inkling-2-mini` | lite | 262k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
+| laguna-xs-2.1@nv | `poolside/laguna-xs-2.1` | lite | 131k | 32k | code, json, text | nvidia | on probation; account-level (assumed 30 req/minute, 500 req/day) |
 | ministral-8b | `ministral-8b-latest` | lite | 262k | ? | json, text, tools, vision | mistral | account-level |
 | mistral-small | `mistral-small-latest` | medium | 262k | ? | json, reasoning, text, tools, vision | mistral | account-level |
 | codestral | `codestral-latest` | medium | 256k | ? | code, json, text, tools | mistral | account-level |

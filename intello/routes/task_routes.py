@@ -67,10 +67,10 @@ async def test_callback(request: Request):
 
 @router.get("/ping")
 async def ping(request: Request):
-    c = _client(request)
+    c, missing = _client(request), state["registry"].missing_keys(state["gate"].env)
     return {"ok": True, "service": "intello-tasks", "time": _store().clock(), "client_id": c["client_id"],
             "auth_mode": AUTH_MODE(), "models": len(state["registry"].models),
-            "upstreams": sorted(state["registry"].upstreams)}
+            "upstreams": sorted(set(state["registry"].upstreams) - set(missing)), "upstreams_missing_key": missing}
 
 
 @router.post("/tasks/batch")
@@ -235,7 +235,7 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
         for an in m.accounts:
             a = reg.accounts[an]
             snap = next((x for x in snaps.get(m.name, []) if x["account"] == an), None)
-            accts.append({"account": an, "has_key": bool(a.api_key(env)),
+            accts.append({"account": an, "has_key": bool(a.api_key(env)) or a.key_optional,
                           "held_until": snap["held_until"] if snap else None,
                           "held_reason": snap["held_reason"] if snap else None,
                           "max_concurrency": a.max_concurrency,

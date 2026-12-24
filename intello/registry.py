@@ -149,6 +149,11 @@ class Registry:
             pool = nxt
         return {"failed_constraint": None, "closest_model": None, "detail": ""}
 
+    def missing_keys(self, env=os.environ) -> dict:
+        """Declared upstreams that cannot run: name -> the environment variables that would supply the key."""
+        accts = {n: self.accounts[f"up:{n}"] for n in self.upstreams}
+        return {n: list(a.key_env) for n, a in accts.items() if not a.key_optional and not a.api_key(env)}
+
     def data_policy(self, provider: str) -> dict:
         """Declared (not verified) data handling of a provider: {trains_on_inputs: true|false|"unknown", retention}."""
         d = (self.providers.get(provider) or {}).get("data_policy") or {}

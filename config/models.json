@@ -48,6 +48,12 @@
    "data_policy": {
     "trains_on_inputs": "unknown"
    }
+  },
+  "nvidia": {
+   "base_url": "https://integrate.api.nvidia.com/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
   }
  },
  "accounts": {
@@ -165,6 +171,27 @@
     }
    ],
    "limits_source": "declared"
+  },
+  "nvidia": {
+   "provider": "nvidia",
+   "key_env": [
+    "NVIDIA_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 30,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 500,
+     "mode": "rolling",
+     "per": "day"
+    }
+   ],
+   "limits_source": "assumed: NVIDIA publishes none; users report 40 a minute for trial use"
   }
  },
  "models": {
@@ -1101,6 +1128,150 @@
     }
    ],
    "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3.5-super-vl@nv": {
+   "provider": "nvidia",
+   "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+   "tier": "large",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3.5-lightning@nv": {
+   "provider": "nvidia",
+   "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3-nano-omni@nv": {
+   "provider": "nvidia",
+   "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 256000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen4-35b-a3b@nv": {
+   "provider": "nvidia",
+   "model": "qwen/qwen4-35b-a3b",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "inkling-2-small@nv": {
+   "provider": "nvidia",
+   "model": "thinkingmachines/inkling-2-small",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "inkling-2-mini@nv": {
+   "provider": "nvidia",
+   "model": "thinkingmachines/inkling-2-mini",
+   "tier": "lite",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "laguna-xs-2.1@nv": {
+   "provider": "nvidia",
+   "model": "poolside/laguna-xs-2.1",
+   "tier": "lite",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 131072,
+   "features": [
+    "code",
+    "text"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
   }

@@ -210,6 +210,12 @@ class TaskStore:
         """Capable candidates after capability and filters; raises the 422 that names the constraint that failed."""
         capable = self.reg.capable(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
                                    t["output"]["max_tokens"], cands=cands)
+        up = next((n[len("upstream:"):] for n in t["needs"] if n.startswith("upstream:")), None)
+        if not capable and up in self.reg.missing_keys(self.env):
+            var = self.reg.missing_keys(self.env)[up]
+            raise TaskError(422, "no_capable_model", f"upstream {up} has no key on this service",
+                            failed_constraint="key", reason="missing_key", closest_model=None,
+                            detail=f"the operator must set {' or '.join(var)}")
         if not capable:
             raise TaskError(422, "no_capable_model", "no configured model can ever satisfy this task",
                             **self.reg.why_none(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"], cands))

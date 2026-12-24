@@ -169,3 +169,20 @@ def test_the_shipped_registry_loads_and_every_upstream_is_well_formed():
     for n, u in r.upstreams.items():
         assert u["base_url"].startswith("http") and u["limits"], n
         assert set(u.get("methods", ["GET"])) <= {"GET", "POST"}, n
+
+
+def test_an_upstream_without_its_key_says_so_before_and_at_submit():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    e = make(lambda r: httpx.Response(200, json={}), lib={},
+             paid={"key_required": True, "auth": {"in": "header", "name": "X-Key", "env": ["PAID_KEY", "ALT_KEY"]}})
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    p = c.get("/api/v1/ping").json()
+    assert p["upstreams"] == ["lib"] and p["upstreams_missing_key"] == {"paid": ["PAID_KEY", "ALT_KEY"]}
+    avail = {m["name"]: m["available"] for m in c.get("/api/v1/models").json()["models"] if m["kind"] == "http"}
+    assert avail == {"up:lib": True, "up:paid": False}
+    r = c.post("/api/v1/tasks/validate", json={"upstream": "paid", "request": {"path": "/x"}})
+    assert r.status_code == 422 and r.json()["error"]["reason"] == "missing_key" and "PAID_KEY" in r.json()["error"]["detail"]

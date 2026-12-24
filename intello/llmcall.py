@@ -21,7 +21,7 @@ class CallResult:
 
 
 class ProviderError(Exception):
-    """kind: rate_limit | context_overflow | auth (401/402/403) | model_gone (404/410) | server | client | network"""
+    """kind: rate_limit | context_overflow | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | server | client | network"""
 
     def __init__(self, kind, status=0, message="", retry_after=None, headers=None):
         super().__init__(f"{kind} ({status}): {message}")
@@ -37,11 +37,18 @@ _GONE = ("no longer available", "not found", "does not exist", "deprecated", "de
          "retired", "unknown model")
 
 
+def auth_hold_seconds(e: "ProviderError") -> int:
+    """How long to park an account after an auth-type failure: no credit (402) will not fix itself within the hour."""
+    return 86400 if e.status == 402 else 3600
+
+
 def classify(status: int, body: str, headers: dict) -> ProviderError:
     low = body.lower()
     h = {k.lower(): v for k, v in headers.items()}
     ra = parse_duration(h.get("retry-after")) or parse_duration(h.get("x-ratelimit-reset-requests"))
     msg = body[:300]
+    if status == 429 and not ra and "limit: 0" in low:   # the model has no free quota at all: waiting will not help
+        return ProviderError("no_quota", status, msg, None, h)
     if status == 429:
         return ProviderError("rate_limit", status, msg, ra, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now

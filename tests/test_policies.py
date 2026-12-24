@@ -568,3 +568,11 @@ def test_a_json_task_with_only_empty_answers_moves_to_another_model():
     for _ in range(4):
         e.run(e.cycle())
     assert view(e, t)["status"] == "failed" and {n for n, _ in seen} == {"small", "mid", "big"}
+
+
+def test_a_score_belongs_to_the_run_that_gave_the_answer():
+    e = env3()
+    e.perf.record("small", 100, "empty", 1.0, 0, "t1", "write")
+    e.perf.record("mid", 100, "ok", 1.0, 5, "t1", "write")
+    assert e.perf.feedback("t1", 1.0) == 1
+    assert e.perf.by_kind("small")["write"]["scored_runs"] == 0 and e.perf.by_kind("mid")["write"]["scored_runs"] == 1

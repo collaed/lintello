@@ -62,7 +62,9 @@ class Perf:
 
     def feedback(self, task_id: str, score: float) -> int:
         with self._db() as c:
-            n = c.execute("UPDATE runs SET score=? WHERE task_id=?", (float(score), task_id)).rowcount
+            # the answer came from the last good run; earlier ones (maybe another model's) did not earn the score
+            n = c.execute("UPDATE runs SET score=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome='ok')",
+                          (float(score), task_id)).rowcount
         self._cache.clear()
         self._fit.clear()
         return n

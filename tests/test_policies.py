@@ -714,3 +714,12 @@ def test_the_promised_time_is_when_the_call_really_passes(mode, calls_back):
     assert abs(d.wait_until - (T0 + calls_back * 864)) < 1
     e.t[0] = d.wait_until + 1
     assert e.gate.check(c, 1, mode).allowed
+
+
+def test_a_waiting_idle_task_can_be_moved_to_normal():
+    e = env3()
+    _, t = e.submit(mode="idle")
+    cid = e.client["client_id"]
+    assert e.store.patch(cid, t["task_id"], {"mode": "normal"})["mode"] == "normal"
+    with pytest.raises(tasks.TaskError):
+        e.store.patch(cid, t["task_id"], {"mode": "fast"})

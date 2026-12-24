@@ -70,7 +70,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `GET /tasks/{id}` | status and result |
 | `GET /tasks?status=&kind=&since=&limit=` | list yours (no results; reconcile after downtime) |
 | `GET /tasks/events?since=<cursor>&wait=30&limit=100` | pull feed (long poll) |
-| `PATCH /tasks/{id}` | change `priority`, `not_before`, `expires_at` while queued |
+| `PATCH /tasks/{id}` | change `priority, mode`, `not_before`, `expires_at` while queued |
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
 | `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |

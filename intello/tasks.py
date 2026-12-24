@@ -662,11 +662,15 @@ class TaskStore:
                 if not 0 <= p <= 100:
                     raise ValueError
                 sets.append("priority=?"); a.append(p)
+            if "mode" in body:
+                if body["mode"] not in ("interactive", "normal", "idle"):
+                    raise ValueError
+                sets.append("mode=?"); a.append(body["mode"])
             for f in ("not_before", "expires_at"):
                 if f in body:
                     sets.append(f"{f}=?"); a.append(parse_ts(body[f]))
         except (ValueError, TypeError):
-            raise TaskError(422, "invalid_task", "priority must be 0-100; times must be ISO-8601")
+            raise TaskError(422, "invalid_task", "priority must be 0-100; mode interactive, normal or idle; times ISO-8601")
         if not sets:
             raise TaskError(422, "invalid_task", "nothing to change")
         with self._db() as c:

@@ -188,10 +188,17 @@ class Worker:
                                   min_context=cand.model.context_window + 1)
                 else:
                     s.fail(tid, "context_overflow", e.message, retryable=False)
+            elif e.kind == "model_gone":
+                # a retired model is not the task's fault: park it for a day, no attempt used, never pick it again
+                self.gate.hold(cand, now() + 86400, "model_gone")
+                if self._others_left(row, out, cand):
+                    s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
+                else:
+                    s.fail(tid, "no_capable_model", f"{cand.model.name} is gone and no other model fits", retryable=False)
             else:
                 if e.kind == "auth":
                     self.gate.hold(cand, now() + 3600, "auth", scope="account")
-                self._attempt_failed(tid, "provider_error", str(e))
+                self._attempt_failed(tid, "provider_error", str(e), row=row, out=out, cand=cand)
         except Exception as e:  # never let one task kill the worker
             log.warning("task %s crashed", tid, exc_info=True)
             self._attempt_failed(tid, "provider_error", f"{type(e).__name__}: {e}")
@@ -200,10 +207,19 @@ class Worker:
         if self.perf:
             self.perf.record(cand.model.name, input_tokens, outcome, latency, out_tokens, row["task_id"], row["kind"])
 
-    def _attempt_failed(self, tid, code, message):
+    def _others_left(self, row, out, cand) -> bool:
+        gone = set(json.loads(row["excluded_models"])) | {cand.model.name}
+        return any(c.model.name not in gone for c in self.reg.capable(
+            json.loads(row["needs"]), row["min_tier"], row["context_tokens"], row["max_cost_usd"], out["max_tokens"],
+            row["min_context"] or 0, cands=self.reg.candidates(self.env)))
+
+    def _attempt_failed(self, tid, code, message, row=None, out=None, cand=None):
         r = self.store.row(tid)
         if self.store.attempts_left(r):
-            self.store.retry_later(tid, min(3600, 30 * 2 ** (r["attempts"] - 1)))
+            # prefer a different capable model for the next attempt, when there is one
+            other = cand is not None and self._others_left(row, out, cand)
+            self.store.retry_later(tid, min(3600, 30 * 2 ** (r["attempts"] - 1)),
+                                   exclude_model=cand.model.name if other else None)
         else:
             self.store.fail(tid, code, message, retryable=code != "invalid_output")
 

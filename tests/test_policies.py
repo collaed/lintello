@@ -541,3 +541,30 @@ def test_keep_on_a_hit_keeps_an_answer_that_was_stored_until_ack():
     _, b = e.submit(key=None, cache="keep", mode="interactive")
     e.store.ack(e.client["client_id"], [b["task_id"]])
     assert e.submit(key=None, cache="keep", mode="interactive")[1]["status"] == "done"
+
+
+def reasoner(needs, seen):
+    """A model that thinks inside max_tokens: nothing comes out below `needs` tokens."""
+    async def reply(c, messages, max_tokens):
+        seen.append((c.model.name, max_tokens))
+        return llmcall.CallResult('{"a": 1}' if max_tokens >= needs else "", 10, min(needs, max_tokens), {})
+    return reply
+
+
+def test_a_model_that_reasons_inside_max_tokens_gets_headroom_and_keeps_it():
+    seen = []
+    e = env3(caller=reasoner(1000, seen))
+    for fmt in ("json", "text"):
+        _, t = e.submit(key=None, mode="interactive", models=["small"], max_attempts=1, output={"format": fmt, "max_tokens": 200})
+        e.run(e.cycle())
+        assert view(e, t)["status"] == "done"
+    assert [m for _, m in seen] == [200, 2200, 2200]            # learned once, then used from the first call
+
+
+def test_a_json_task_with_only_empty_answers_moves_to_another_model():
+    seen = []
+    e = env3(caller=reasoner(10 ** 6, seen))
+    _, t = e.submit(mode="interactive", max_attempts=1, output={"format": "json", "max_tokens": 200})
+    for _ in range(4):
+        e.run(e.cycle())
+    assert view(e, t)["status"] == "failed" and {n for n, _ in seen} == {"small", "mid", "big"}

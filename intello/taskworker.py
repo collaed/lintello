@@ -32,6 +32,7 @@ CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
 CANARY_TIMEOUT_S = 45
 HTTP_MAX_BYTES = 5_000_000
+REASONING_HEADROOM = 2000     # extra max_tokens for a model seen to spend them on reasoning before it answers
 # some public APIs ask for an identifying User-Agent; the operator may add a contact address, we never invent one
 USER_AGENT = os.environ.get("INTELLO_USER_AGENT", "Lintello/1.0 (self-hosted API queue)")
 INPUT_FETCH_MAX = 5_000_000
@@ -53,10 +54,14 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
             {"role": "user", "content": user}]
 
 
+def strip_reasoning(text: str) -> str:
+    """Some models leak their reasoning; without a closing tag max_tokens ran out before the answer began."""
+    return re.sub(r"^\s*<(think|thought|thinking)>.*?(</\1>\s*|\Z)", "", text, flags=re.S)
+
+
 def parse_output(text: str, output: dict):
     """(ok, result dict or error message)."""
-    # some models leak their reasoning; without a closing tag max_tokens ran out before the answer began
-    text = re.sub(r"^\s*<(think|thought|thinking)>.*?(</\1>\s*|\Z)", "", text, flags=re.S)
+    text = strip_reasoning(text)
     if output["format"] == "text":
         return (True, {"text": text}) if text.strip() else (False, "empty answer")
     t = text.strip()
@@ -100,6 +105,7 @@ class Worker:
         self.custodian = None           # daily review of the providers' model lists (custodian.py)
         self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
+        self.headroom: dict[str, int] = {}      # model -> extra max_tokens, learned from empty answers
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
@@ -226,19 +232,23 @@ class Worker:
                 t0 = time.monotonic()
                 extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
                 res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]),
-                                        out["max_tokens"], **extra)
+                                        min(out["max_tokens"] + self.headroom.get(cand.model.name, 0),
+                                            max(out["max_tokens"], cand.model.max_output_tokens)), **extra)
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers)
                 self.gate.succeeded(cand)
                 ok, parsed = parse_output(res.content, out)
+                blank = not strip_reasoning(res.content).strip()
                 self._perf(cand, row, res.input_tokens or est_in, "ok" if ok else
-                           ("empty" if not res.content.strip() else "invalid_output"), lat, res.output_tokens)
+                           ("empty" if blank else "invalid_output"), lat, res.output_tokens)
                 if ok:
                     return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
                                                     "output_tokens": res.output_tokens}, cand.model.name)
-                if out["format"] != "json":
+                if blank and cand.model.name not in self.headroom:
+                    self.headroom[cand.model.name] = REASONING_HEADROOM
+                elif out["format"] != "json":
                     break
-            if parsed == "empty answer" and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):
+            if blank and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):
                 # nothing to deliver: the model's fault, so another model tries at once and no attempt is used
                 return s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
             self._attempt_failed(tid, "invalid_output", parsed, row=row, out=out, cand=cand)

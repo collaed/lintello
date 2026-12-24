@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from intello.registry import TIERS
-from intello.tasks import TaskError, TaskStore
+from intello.tasks import TaskError, TaskStore, iso
 
 router = APIRouter(prefix="/api/v1")
 state: dict = {}
@@ -175,6 +175,29 @@ async def ack(task_id: str, request: Request):
 @router.get("/quota")
 async def quota():
     return {"models": state["gate"].snapshot()}
+
+
+_CAP_CACHE: dict = {}
+CAP_TTL_S = 45
+
+
+@router.get("/capacity")
+async def capacity(within: float = 3600, tokens_per_call: int = 1500):
+    """How many calls the free tiers can serve in the next `within` seconds (default 1 h, max 7 days), per tier and
+    per model, split into `committed` (spoken for by queued work, all clients) and `free`. Cached for 45 s;
+    `computed_at` says how fresh it is, so there is no point polling faster."""
+    from .. import capacity as cap
+    if not 60 <= within <= 7 * 86400:
+        raise TaskError(422, "invalid_task", "within must be 60 to 604800 seconds")
+    if not 1 <= tokens_per_call <= 2_000_000:
+        raise TaskError(422, "invalid_task", "tokens_per_call must be 1 to 2000000")
+    st = _store()
+    key = (id(st), round(within), tokens_per_call)
+    hit = _CAP_CACHE.get(key)
+    if not hit or st.clock() - hit["computed_at"] >= CAP_TTL_S:
+        hit = _CAP_CACHE[key] = cap.forecast(st, state["gate"], state["perf"], within, tokens_per_call)
+    return {**hit, "computed_at": iso(hit["computed_at"]), "age_s": round(st.clock() - hit["computed_at"], 1),
+            "cache_ttl_s": CAP_TTL_S}
 
 
 @router.get("/models")

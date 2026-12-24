@@ -282,3 +282,71 @@ def test_holds_report_their_reason():
     e.gate.hold(cand(e, "mid"), T0 + 600, "model_gone")
     snap = {s["candidate"]: s for s in e.gate.snapshot()}
     assert snap["a2/mid"]["held_reason"] == "model_gone" and snap["a1/small"]["held_reason"] is None
+
+
+# ---- capacity forecast -----------------------------------------------------------
+def test_capacity_counts_rolling_fixed_and_interval_rules_and_splits_committed_from_free():
+    from intello import capacity
+    reg = copy.deepcopy(REG3)
+    reg["models"]["small"]["limits"] = [{"unit": "requests", "amount": 10, "per": "day", "mode": "rolling"}]
+    reg["models"]["mid"]["limits"] = [{"unit": "requests", "amount": 50, "per": "day", "mode": "fixed",
+                                       "reset": {"at": "00:00", "tz": "UTC"}}]
+    reg["models"]["big"]["limits"] = [{"unit": "requests", "mode": "interval", "every_s": 1000}]
+    e = Env(env=ENV3, reg=reg)
+    f = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert f["by_model"]["small"]["calls"] == 10                       # 10 left, a 1 h horizon frees nothing more
+    assert f["by_model"]["big"]["calls"] == 4                          # ready now, then every 1000 s: 1 + 3
+    mid = f["by_model"]["mid"]["calls"]
+    assert 0 <= mid <= 50                                              # fixed: what is left, plus the refill if in range
+    f2 = capacity.forecast(e.store, e.gate, e.perf, 3 * 86400, 1500, T0)   # three days: windows recycle
+    assert f2["by_model"]["small"]["calls"] == 30 and f2["by_model"]["mid"]["calls"] >= 150
+    for i in range(4):
+        e.submit(key=f"c{i}", providers=["p1"], mode="idle")          # small is the only model these may use
+    f3 = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert f3["by_model"]["small"]["committed"] == 4 and f3["by_model"]["small"]["free"] == 6
+    assert f3["totals"]["free"] == f3["totals"]["calls"] - f3["totals"]["committed"]
+
+
+def test_capacity_queue_beyond_the_budget_is_reported_as_not_covered():
+    from intello import capacity
+    reg = copy.deepcopy(REG3)
+    for m in reg["models"].values():
+        m["limits"] = [{"unit": "requests", "amount": 2, "per": "day", "mode": "rolling"}]
+    e = Env(env=ENV3, reg=reg)
+    for i in range(10):
+        e.submit(key=f"q{i}", mode="idle")
+    f = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert f["totals"]["committed"] == 6 and f["totals"]["queued_not_covered"] == 4 and f["totals"]["free"] == 0
+    assert f["by_tier"]["lite"]["committed"] == 2                      # cheapest sufficient model first
+
+
+def test_capacity_shared_account_limit_caps_the_sum_and_holds_remove_capacity():
+    from intello import capacity
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"]["limits"] = [{"unit": "requests", "amount": 5, "per": "day", "mode": "rolling"}]
+    reg["models"]["mid"]["accounts"] = ["a1"]                          # small and mid share account a1
+    e = Env(env=ENV3, reg=reg)
+    f = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert f["by_model"]["small"]["calls"] + f["by_model"]["mid"]["calls"] <= 200 and f["by_model"]["small"]["calls"] == 5
+    e.gate.hold(cand(e, "big"), T0 + 86400, "model_gone")
+    f2 = capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)
+    assert f2["by_model"]["big"]["calls"] == 0 and "held (model_gone)" in f2["by_model"]["big"]["limited_by"]
+
+
+def test_capacity_token_limits_turn_into_calls_and_http_route_is_cached():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    reg = copy.deepcopy(REG3)
+    reg["models"]["small"]["limits"] = [{"unit": "tokens", "amount": 8000, "per": "minute", "mode": "rolling"}]
+    e = Env(env=ENV3, reg=reg)
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    a = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
+    assert a["by_model"]["small"]["calls"] == 240                      # 8000 tokens a minute, 2000 per call, 60 minutes
+    assert a["cache_ttl_s"] == 45 and a["age_s"] == 0
+    e.t[0] += 10
+    b = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
+    assert b["computed_at"] == a["computed_at"] and b["age_s"] == 10     # served from the cache
+    assert c.get("/api/v1/capacity?within=5").status_code == 422

@@ -238,6 +238,16 @@ Result: `{"http": {"status": 200, "json": {…}}}` (or `"text"`). You cannot cho
 
 Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute, `auth` = key rejected for an hour, `model_gone` = retired for a day) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
 
+### 9a. How much can I submit? `GET /capacity`
+
+`GET /api/v1/capacity?within=3600&tokens_per_call=1500` forecasts the calls the free tiers can serve in the next `within` seconds (60 s to 7 days), per tier and per model:
+
+* `calls`: what the limits allow (smallest of the request and token limits, rolling windows giving units back as they leave, fixed windows refilling at their reset time, intervals ticking; a hold, the adaptive back-off's safe interval and one-call-at-a-time cap it further). `limited_by` says which limit binds.
+* `committed`: queued work of **all clients**, assigned the way the matcher assigns it (cheapest sufficient model first), so two clients do not plan on the same slack.
+* `free`: `calls - committed`, also limited by what is left of an account's shared budget. `totals.queued_not_covered` is queued work the horizon cannot cover.
+
+Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only returns the same answer. It is an estimate (one call per task, no new submissions, no retries); idle mode spends what interactive and normal work leave, so `free` is an upper bound for an idle backfill. Pick `expires_at` from it: if `free` for your tier over 24 h is 300 and you have 400 items, about 100 will expire.
+
 ## 10. Errors
 
 HTTP body: `{"error": {"code", "message", …}}`.

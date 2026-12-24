@@ -12,7 +12,7 @@ from collections import namedtuple
 from .log import log
 from .quota import parse_duration
 
-_Shim = namedtuple("_Shim", "account model")
+_Shim = namedtuple("_Shim", "account model key")
 _Acct = namedtuple("_Acct", "name")
 _Mod = namedtuple("_Mod", "name")
 state = {"gate": None, "registry": None}
@@ -28,7 +28,7 @@ def _cand(provider):
         return None
     for a in reg.accounts.values():
         if a.provider == provider.provider.replace("google_cloud", "google") and provider.env_key in a.key_env:
-            return _Shim(_Acct(a.name), _Mod(provider.model_id))
+            return _Shim(_Acct(a.name), _Mod(provider.model_id), f"{a.name}/{provider.model_id}")
     return None
 
 
@@ -37,6 +37,7 @@ def record_success(provider, tokens: int = 0):
         c = _cand(provider)
         if c:
             state["gate"].record(c, tokens, "interactive")
+            state["gate"].succeeded(c)
     except Exception:
         log.warning("gatebridge.record failed", exc_info=True)
 
@@ -49,6 +50,9 @@ def observe_response(provider, status: int, headers: dict):
             return
         gate = state["gate"]
         gate.observe(c, headers)
+        if status == 429 or status >= 500:
+            h = {k.lower(): v for k, v in headers.items()}
+            gate.failed(c, parse_duration(h.get("retry-after")), str(status))
         if status == 429:
             h = {k.lower(): v for k, v in headers.items()}
             wait = parse_duration(h.get("retry-after")) or parse_duration(h.get("x-ratelimit-reset-requests")) or 60

@@ -44,6 +44,17 @@ Eligible: `needs ⊆ features`, `tier ≥ min_tier`, context fits the model (and
 ## Operations
 `INTELLO_TASKS=0` disables the queue. `INTELLO_MODELS` points to another registry file. `INTELLO_PROBE_HOURS` (default 6, 0 = off) is the per-account header probe. `python -m intello.discover` re-lists provider models. `INTELLO_CALLBACK_POLICY=strict` blocks private callback targets (allow-list `INTELLO_CALLBACK_ALLOW`). Data: `/data/{tasks,quota,perf}.db`.
 
+## Any API behind the same gate (upstream tasks)
+Intello can throttle plain HTTP APIs the same way it throttles models, so every free tier is used from one place. Declare an upstream in `config/models.json` (`upstreams`: base URL, allowed `path_prefix`, how the key is attached, quota rules, e.g. Google Books: 1000/day resetting at Pacific midnight plus 100/min) and submit:
+```json
+{"upstream": "google-books", "kind": "isbn-lookup", "key": "isbn:9780141036144", "mode": "idle",
+ "request": {"method": "GET", "path": "/books/v1/volumes", "query": {"q": "isbn:9780141036144"}}}
+```
+The result is `{"http": {"status": 200, "json": {...}}}` (or `"text"`). Clients never see the API key and cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`). A `429`, or a `403` that mentions quota, holds the upstream until `retry-after` (1 h for a quota 403) and costs no attempt; `5xx` and network errors are attempts; other `4xx` (e.g. `404`) are returned as the answer. All three modes apply: `idle` spreads calls so the daily budget lasts, `normal` goes as soon as there is room, `interactive` may use the reserve. Upstreams appear in `GET /models` with `"kind": "http"` and in `GET /quota`.
+
+## Back-off and cooldown
+See `intello/pacer.py` and the section in `docs/LINTELLO_API.md`: failures cool a model down, then it restarts at half of a safe ceiling set at 85 % of the rate that failed, speeds up ~5 % per success, and forgets after sustained clean running. `pacing` is reported by `GET /quota`.
+
 ## Deployment (central LAN service)
 `Dockerfile.tasks` builds a lean image (no OCR/NLP stack) that serves `intello.taskapp`; `docker-compose.tasks.yml` runs it as `intello`, bound to one LAN address and joined to `brainycat_default` so other containers reach it as `http://intello:8000`.
 ```

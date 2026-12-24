@@ -1,5 +1,5 @@
 {
- "_comment": "Routable models. Limits are a list of rules; modes: rolling (sliding window, refills continuously), fixed (calendar window that resets at reset.at in reset.tz), interval (one request per every_s seconds). Facts (context, modalities) come from intello.discover; tier, limits and request_defaults are curated. limits_source=declared means unverified: provider headers overwrite them at runtime. 'json' is delivered by Intello itself (schema validation + one retry) for every text model, so it is added at load time.",
+ "_comment": "Routable models. Limits are a list of rules; modes: rolling (sliding window, refills continuously), fixed (calendar window that resets at reset.at in reset.tz), interval (one request per every_s seconds). Facts (context, modalities) come from intello.discover; tier, limits and request_defaults are curated. limits_source=declared means unverified: provider headers overwrite them at runtime. 'json' is delivered by Intello itself (schema validation + one retry) for every text model, so it is added at load time. 'upstreams' are plain HTTP APIs behind the same quota gate (tasks with an 'upstream' field).",
  "defaults": {
   "idle_pressure_threshold": 0.6,
   "interactive_reserve": 0.2,
@@ -994,6 +994,42 @@
    "max_output_tokens": 131072,
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
+  }
+ },
+ "upstreams": {
+  "google-books": {
+   "base_url": "https://www.googleapis.com",
+   "path_prefix": "/books/v1/",
+   "auth": {
+    "in": "query",
+    "name": "key",
+    "env": [
+     "GOOGLE_BOOKS_API_KEY",
+     "BRAINYCAT_GOOGLE_BOOKS_API_KEY"
+    ]
+   },
+   "key_required": true,
+   "max_concurrency": 2,
+   "limits_source": "declared",
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "per": "day",
+     "mode": "fixed",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 100,
+     "per": "minute",
+     "mode": "rolling"
+    }
+   ],
+   "note": "Needs a Books API key (BRAINYCAT_GOOGLE_BOOKS_API_KEY / GOOGLE_BOOKS_API_KEY) from a project with the Books API enabled; the keyless shared quota is exhausted (HTTP 429) and the Google AI keys do not have Books enabled."
   }
  }
 }

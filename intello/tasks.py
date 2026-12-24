@@ -148,9 +148,37 @@ class TaskStore:
         return r["callback_secret"] if r else ""
 
     # ---- submit --------------------------------------------------------
+    def _http_task(self, body: dict) -> dict:
+        """Task against an upstream API: {"upstream": "google-books", "request": {"method", "path", "query", "body"}}."""
+        name, req = body["upstream"], body.get("request") or {}
+        up = self.reg.upstreams.get(name)
+        if not up:
+            raise TaskError(422, "unknown_upstream", f"unknown upstream {name!r}", known=sorted(self.reg.upstreams))
+        method, path = str(req.get("method", "GET")).upper(), str(req.get("path", ""))
+        prefix = up.get("path_prefix", "/")
+        if method not in ("GET", "POST"):
+            raise TaskError(422, "invalid_task", "request.method must be GET or POST")
+        if (not path.startswith(prefix) or ".." in path or "@" in path or "//" in path
+                or "\\" in path or "?" in path or "#" in path):
+            raise TaskError(422, "invalid_task", f"request.path must start with {prefix} (put parameters in request.query)")
+        q = req.get("query") or {}
+        if not isinstance(q, dict) or not all(isinstance(v, (str, int, float, bool)) for v in q.values()):
+            raise TaskError(422, "invalid_task", "request.query must be an object of scalar values")
+        spec = {"method": method, "path": path, "query": q, "body": req.get("body")}
+        text = json.dumps(spec)
+        if len(text) > 65536:
+            raise TaskError(413, "input_too_large", "request is over 64 KB")
+        return spec
+
     def _normalise(self, body: dict, now: float) -> dict:
-        if not isinstance(body, dict) or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
+        if isinstance(body, dict) and body.get("upstream"):
+            spec = self._http_task(body)
+            body = dict(body, prompt=f"{spec['method']} {body['upstream']}{spec['path']}", needs=[f"upstream:{body['upstream']}"],
+                        min_tier="lite", context_tokens=1, output={"format": "json", "max_tokens": 1})
+            body["input"] = {"text": json.dumps(spec)}
+        elif not isinstance(body, dict) or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
             raise TaskError(422, "invalid_task", "prompt is required")
+        http = bool(body.get("upstream"))
         inp = body.get("input") or {}
         text, ref = inp.get("text"), inp.get("ref")
         if text is not None and not isinstance(text, str):
@@ -179,10 +207,11 @@ class TaskStore:
             raise TaskError(422, "invalid_task", "output.format must be text or json")
         out = {"format": out.get("format", "text"), "schema": out.get("schema"),
                "max_tokens": int(out.get("max_tokens", 1024))}
-        if out["format"] == "json" and "json" not in needs:
-            needs = needs + ["json"]
-        if "text" not in needs:
-            needs = ["text"] + needs
+        if not http:
+            if out["format"] == "json" and "json" not in needs:
+                needs = needs + ["json"]
+            if "text" not in needs:
+                needs = ["text"] + needs
         ctx = body.get("context_tokens") or (estimate_tokens(body["prompt"] + (text or "")) + out["max_tokens"])
         cb = body.get("callback")
         if cb:
@@ -248,6 +277,34 @@ class TaskStore:
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             self._event(c, row, now)
             return 202, self._view(row)
+
+    def validate(self, client: dict, body: dict) -> dict:
+        """Dry run of submit: nothing is stored. Shows what the task would be normalised to, which models
+        could ever serve it, and which of those could take it right now."""
+        now = self.clock()
+        t = self._normalise(body, now)
+        cands = self.reg.candidates(self.env)
+        capable = self.reg.capable(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
+                                   t["output"]["max_tokens"], cands=cands)
+        if not capable:
+            raise TaskError(422, "no_capable_model", "no configured model can ever satisfy this task",
+                            **self.reg.why_none(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"], cands))
+        mode = t["mode"] if t["mode"] != "idle" else "idle"
+        rows, soonest = [], None
+        for c in capable:
+            d = self.gate.check(c, t["context_tokens"], mode, now)
+            rows.append({"candidate": c.key, "tier": c.model.tier, "can_run_now": d.allowed, "reasons": d.reasons,
+                         "retry_at": iso(d.wait_until)})
+            if d.wait_until and (soonest is None or d.wait_until < soonest):
+                soonest = d.wait_until
+        free = [r for r in rows if r["can_run_now"]]
+        eff = {k: t[k] for k in ("kind", "key", "needs", "min_tier", "context_tokens", "priority", "mode",
+                                 "max_attempts", "max_cost_usd", "not_before", "expires_at")}
+        eff["not_before"], eff["expires_at"] = iso(eff["not_before"]), iso(eff["expires_at"])
+        return {"valid": True, "normalised": dict(eff, output=t["output"], callback=t["callback"]),
+                "capable_models": sorted({c.model.name for c in capable}), "candidates": rows,
+                "summary": (f"{len(free)} candidate(s) have a free slot now" if free else
+                            f"no free slot yet; earliest {iso(soonest)}" if soonest else "no free slot and no known refill time")}
 
     def submit_batch(self, client: dict, items: list) -> list:
         if len(items) > 500:

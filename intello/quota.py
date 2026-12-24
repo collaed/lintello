@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
+from .pacer import Pacer
+
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
@@ -88,6 +90,7 @@ class Gate:
         self.clock = clock
         self.env = env
         d = registry.defaults
+        self.pacer = Pacer(self.db_path, clock)
         self.threshold = float(d.get("idle_pressure_threshold", 0.6))
         self.reserve = float(d.get("interactive_reserve", 0.2))
         self._init()
@@ -114,6 +117,7 @@ class Gate:
             c.execute("""CREATE TABLE IF NOT EXISTS holds (
                 account TEXT NOT NULL, model TEXT NOT NULL, until REAL NOT NULL, reason TEXT,
                 PRIMARY KEY (account, model))""")
+            c.execute("CREATE TABLE IF NOT EXISTS probes (account TEXT PRIMARY KEY, ts REAL NOT NULL)")
             c.execute("""CREATE TABLE IF NOT EXISTS obs (
                 account TEXT NOT NULL, model TEXT NOT NULL, remaining_requests REAL, remaining_tokens REAL,
                 reset_requests_at REAL, reset_tokens_at REAL, observed_at REAL NOT NULL,
@@ -161,10 +165,29 @@ class Gate:
                              (cand.account.name, cand.model.name, now)).fetchall()
         return max((r["until"] for r in rows), default=None)
 
+    def recent_calls(self, cand, now=None) -> list:
+        now = self.clock() if now is None else now
+        return [r["ts"] for r in self._rows(cand.account.name, cand.model.name, now - 60)]
+
+    def failed(self, cand, retry_after=None, reason="429", now=None):
+        """The service pushed back: cool down, and learn a safe pace below the one that failed."""
+        now = self.clock() if now is None else now
+        return self.pacer.failure(cand.key, self.recent_calls(cand, now), retry_after, reason, now)
+
+    def succeeded(self, cand, now=None):
+        self.pacer.success(cand.key, now)
+
     def last_observed(self, account: str) -> float:
+        """Last time we learned something from the provider: a header reading or a probe."""
         with self._db() as c:
             r = c.execute("SELECT MAX(observed_at) m FROM obs WHERE account=?", (account,)).fetchone()
-        return r["m"] or 0.0
+            p = c.execute("SELECT ts FROM probes WHERE account=?", (account,)).fetchone()
+        return max(r["m"] or 0.0, p["ts"] if p else 0.0)
+
+    def mark_probed(self, account: str, now=None):
+        now = self.clock() if now is None else now
+        with self._db() as c:
+            c.execute("INSERT INTO probes VALUES (?,?) ON CONFLICT(account) DO UPDATE SET ts=excluded.ts", (account, now))
 
     # ---- rule evaluation -----------------------------------------------
     def _rules(self, cand):
@@ -264,6 +287,9 @@ class Gate:
         hold = self.held_until(cand, now)
         if hold:
             return Decision(False, hold, [f"held until {hold:.0f} (provider back-off)"])
+        ok, until, why = self.pacer.check(cand.key, mode, now)
+        if not ok:
+            return Decision(False, until, [why])
         waits, reasons, source = [], [], "counted"
         impossible = False
         for rule, scope in self._rules(cand):
@@ -323,7 +349,8 @@ class Gate:
                     "interactive_reserve": round(self.reserve * rule.amount, 2) if rule.mode != "interval" else None,
                 })
             out.append({"candidate": cand.key, "model": cand.model.name, "account": cand.account.name,
-                        "tier": cand.model.tier, "held_until": self.held_until(cand, now), "rules": rules})
+                        "tier": cand.model.tier, "held_until": self.held_until(cand, now),
+                        "pacing": self.pacer.state(cand.key, now), "rules": rules})
         return out
 
 

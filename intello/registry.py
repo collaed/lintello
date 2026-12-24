@@ -47,6 +47,7 @@ class Account:
     key_env: tuple
     rules: tuple
     max_concurrency: int = 1
+    key_optional: bool = False
 
     def api_key(self, env=os.environ) -> str:
         for var in self.key_env:
@@ -69,6 +70,7 @@ class Model:
     request_defaults: dict
     cost_in: float
     cost_out: float
+    kind: str = "llm"       # llm | http (an upstream API behind the same quota gate)
 
     @property
     def paid(self) -> bool:
@@ -94,13 +96,14 @@ class Registry:
     accounts: dict
     providers: dict
     defaults: dict = field(default_factory=dict)
+    upstreams: dict = field(default_factory=dict)
 
     def candidates(self, env=os.environ, require_key: bool = True) -> list:
         out = []
         for m in self.models.values():
             for an in m.accounts:
                 a = self.accounts[an]
-                if require_key and not a.api_key(env):
+                if require_key and not a.api_key(env) and not a.key_optional:
                     continue
                 out.append(Candidate(m, a))
         return out
@@ -191,4 +194,13 @@ def load(path: str = None) -> Registry:
                           int(m.get("max_output_tokens") or 4096), frozenset(feats), tuple(m["accounts"]),
                           tuple(Rule.parse(r) for r in m.get("limits", [])), dict(m.get("request_defaults", {})),
                           float(m.get("cost_per_1k_input", 0)), float(m.get("cost_per_1k_output", 0)))
-    return Registry(models, accounts, raw["providers"], raw.get("defaults", {}))
+    upstreams = {}
+    for n, u in raw.get("upstreams", {}).items():
+        acct = Account(f"up:{n}", "http", tuple(u.get("auth", {}).get("env", [])),
+                       tuple(Rule.parse(r) for r in u.get("limits", [])), u.get("max_concurrency", 2),
+                       key_optional=not u.get("key_required", False))
+        accounts[acct.name] = acct
+        models[acct.name] = Model(acct.name, "http", n, "lite", 10**9, 0, frozenset({f"upstream:{n}"}),
+                                  (acct.name,), (), {}, 0.0, 0.0, "http")
+        upstreams[n] = u
+    return Registry(models, accounts, raw["providers"], raw.get("defaults", {}), upstreams)

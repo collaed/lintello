@@ -1,0 +1,234 @@
+# Lintello client guide
+
+Lintello is a central, LAN-only service that makes the best use of free-tier allotments (LLM providers and plain HTTP APIs such as Google Books). Your project submits work that has no deadline; Lintello runs it on whichever model or API has capacity that would otherwise go unused, throttles every call against a shared budget, and tells you when it is done. Interactive calls keep a reserve that background work never touches.
+
+Short reference: `docs/TASKS.md` · model inventory: `docs/MODELS.md` · design discussion: issue #1.
+Interactive OpenAPI docs are served by the service itself: `/docs` and `/openapi.json`.
+
+## 1. Where it runs
+
+| | |
+|---|---|
+| LAN address | `http://192.168.3.27:8100` (host `fides`, bound to the LAN address only) |
+| From other containers | `http://intello:8000` (container `intello` is on the `brainycat_default` network) |
+| API root | `/api/v1` |
+| Trust | LAN-trusting: no key needed. Send `X-Intello-Client: <your-project>`; it is registered on first use. Never expose the port beyond the LAN. |
+| Optional keys | `INTELLO_TASK_AUTH=key` on the service requires `Authorization: Bearer ik_…` (create with `POST /api/v1/admin/clients`). A key that is sent is always checked. |
+
+The deployed service is the **lean task queue** (`Dockerfile.tasks`): it serves `/api/v1`, `/health`, `/docs`. The older Intello endpoints (`/v1/chat/completions`, OCR, speech, literary tools) are part of the full application and are **not** in this deployment.
+
+## 2. Five-minute start
+
+```bash
+B=http://192.168.3.27:8100/api/v1; H='-H X-Intello-Client:my-project -H Content-Type:application/json'
+curl -s $H $B/ping                                              # is it up, who am I
+curl -s $H -X POST $B/tasks/validate -d '{"prompt":"Summarize.","input":{"text":"..."}}'   # dry run
+curl -s $H -X POST $B/tasks -d '{"kind":"summary","key":"book-1/ch-1","prompt":"Summarize in one line.","input":{"text":"Call me Ishmael."}}'
+curl -s $H $B/tasks/<task_id>                                   # poll (or use the pull feed / a callback)
+python3 tools/lintello_smoke.py http://192.168.3.27:8100 --client my-project   # full self-test, 15 checks
+```
+
+## 3. Concepts
+
+**Priority tiers** (`mode` on the task):
+
+| mode | served | budget it may use |
+|---|---|---|
+| `interactive` | first in line | everything, including the interactive reserve |
+| `normal` | as soon as a capable model has a slot | everything above the reserve (20 %) |
+| `idle` (default) | only on capacity that would otherwise be lost | above the fill threshold (60 %, falling to 0 as a fixed daily window nears its reset) |
+
+An `idle` task in the last 10 % of its lifetime (`expires_at`) is treated as `normal`, so it is not dropped for lack of slack. A `normal` task that has waited 10 minutes may dip into the reserve once per 10 minutes per model, so it still progresses under sustained interactive load.
+
+**Matching.** A task declares `needs` (features such as `vision`, `json`, `reasoning`, `tools`), `min_tier` (`lite` < `medium` < `large`) and its size (`context_tokens`). Lintello only uses a model that has all the features, a high enough tier, a context window (and learned ceiling) that fits, and a quota slot. Among equal-priority tasks, a model takes the one for which it is the *lowest* qualifying tier, so large models are not spent on work a small one can do. `max_cost_usd: 0` (default) means free models only.
+
+**Quota strategies.** Free allotments differ: 100 requests/day, one request per N seconds, tokens per minute, different reset times. Each limit is a rule (`rolling`, `fixed` with a timezone reset, or `interval`), per model and per account. Provider rate-limit headers override the local count when they are lower. See `GET /quota` and `docs/MODELS.md`. Limits in the registry are *declared*; Groq's have been confirmed against its headers.
+
+**Back-off and cooldown (adaptive pacing).** When a service pushes back (429, 5xx, timeout) Lintello learns from it, per model:
+1. It measures the pace *we* were running just before the failure (mean spacing of our recent calls).
+2. It **cools down**: at least the provider's `retry-after`, otherwise 30 s, 60 s, 120 s … (cap 1 h, +≤10 % jitter), doubling on repeated failure. The cooldown blocks every mode.
+3. It sets a **safe ceiling at 85 % of the failing rate** and restarts at **half of that** (slow start): the first call after the cooldown is a probe, then calls are spaced out, and each success speeds up by about 5 % until the ceiling is reached, never beyond it.
+4. If it fails again at the ceiling, the ceiling drops again and the cooldown doubles.
+5. After 15 minutes of clean running at the ceiling it relaxes the ceiling by 10 %; once that would exceed the rate that originally failed, the memory is cleared (the trouble was transient). Five successes in a row also take one failure off the counter.
+A lone failure with no sign that our pace was the cause (a single recent call, e.g. an outage or an exhausted quota) only cools down; no speed limit is invented. Interactive calls ignore the recovery spacing (they may test the water) but not the cooldown. State is persisted. Inspect it in `GET /quota` and `GET /models` as `pacing`: `{"state": "normal|cooling|recovering", "failures", "cooldown_until", "current_interval_s", "safe_interval_s", "failed_at_interval_s", "reason"}`.
+
+**Performance ledger.** Every run is recorded with its real input size, latency and outcome. Lintello learns each model's usable context ceiling (e.g. "fine up to 79k of its declared 120k") and prefers other models above it. Send quality scores (section 8) to teach it about real results, per task `kind`.
+
+## 4. Endpoints
+
+All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /ping` | liveness, your client id, auth mode |
+| `POST /tasks/validate` | dry run: normalised task, capable models, who could run it now. Nothing is stored |
+| `POST /tasks/test-callback` | send one signed sample delivery to `{"url": …}` to test your receiver |
+| `POST /tasks` | submit (`202` new, `200` same idempotent task) |
+| `POST /tasks/batch` | `{"tasks": [...]}`, up to 500; one result per task |
+| `GET /tasks/{id}` | status and result |
+| `GET /tasks?status=&kind=&since=&limit=` | list yours (no results; reconcile after downtime) |
+| `GET /tasks/events?since=<cursor>&wait=30&limit=100` | pull feed (long poll) |
+| `PATCH /tasks/{id}` | change `priority`, `not_before`, `expires_at` while queued |
+| `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
+| `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
+| `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |
+| `GET /tasks/{id}/explain` | why a task is still waiting |
+| `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
+| `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
+| `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling, quality per kind |
+| `GET /quota` | per model and rule: limit, used, remaining, `source` (`header`/`counted`), next refill/reset |
+| `GET /me` | your client id and the secret used to sign your callbacks |
+
+## 5. Submitting a task
+
+```json
+{
+  "kind": "summarize_chapter",
+  "key": "book-4821/ch-07",
+  "prompt": "Summarize the chapter in 120 words. Return JSON {\"summary\": str}.",
+  "input": {"text": "…chapter text…"},
+  "needs": ["text"], "min_tier": "medium", "context_tokens": 6400,
+  "priority": 40, "mode": "idle",
+  "not_before": "2026-12-25T00:00:00Z", "expires_at": "2026-12-31T00:00:00Z",
+  "max_attempts": 4, "max_cost_usd": 0,
+  "output": {"format": "json", "schema": {"type": "object", "required": ["summary"]}, "max_tokens": 1024},
+  "callback": {"url": "http://brainycat:8000/hooks/lintello", "events": ["done", "failed"]},
+  "metadata": {"book_id": 4821}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `prompt` (required) | the instruction |
+| `kind` | label for statistics and per-kind quality (default `task`) |
+| `key` | idempotency key, unique per `(client, kind, key)`. Same payload → `200` and the same `task_id`; different payload → `409` unless `replace: true` |
+| `input.text` / `input.ref` | inline text (max 200 000 chars, else `413`) or an `http(s)` URL fetched when the task is picked |
+| `needs`, `min_tier` | capability filter (default `["text"]`, `lite`). `output.format: "json"` adds `json` for you |
+| `context_tokens` | estimated input + output; default `len(prompt+input)/3 + output.max_tokens` |
+| `priority` | 0–100; waiting adds up to +60, a client's heavy recent use subtracts |
+| `mode` | `interactive`, `normal`, `idle` (section 3) |
+| `not_before`, `expires_at` | ISO-8601 UTC. An expired task becomes `expired` and fires its callback |
+| `max_attempts` | 1–10 (default 3). A 429 does not count as an attempt |
+| `output` | `{format: text|json, schema?, max_tokens}`. With a schema Lintello validates and retries once with a stricter instruction |
+| `callback` | `{url, events}`; events from `queued running done failed expired cancelled`, default the four final ones |
+| `metadata` | opaque JSON returned unchanged everywhere |
+
+`json` is available on every text model because Lintello enforces it itself (validate, retry once), not because every provider has a JSON mode.
+
+**Result object** (poll, feed and callback share it):
+
+```json
+{"task_id": "tsk_1b0245db045c40d48bde", "kind": "example", "key": "ex-1", "status": "done",
+ "result": {"json": {"colours": ["red", "blue"]}}, "model_used": "gemini-3.1-flash-lite",
+ "usage": {"input_tokens": 76, "output_tokens": 9}, "attempts": 1,
+ "queued_at": "2026-12-24T17:33:59Z", "started_at": "2026-12-24T17:34:00Z", "finished_at": "2026-12-24T17:34:01Z",
+ "error": null, "metadata": {"book_id": 42}, "priority": 50, "mode": "normal",
+ "not_before": null, "expires_at": null, "acked": false}
+```
+
+`status`: `queued`, `running`, `done`, `failed`, `expired`, `cancelled`. `result` is `{"text": …}`, `{"json": …}` or `{"http": …}`. On failure `error` is `{"code", "message", "retryable"}` with `code` one of `context_overflow`, `provider_error`, `invalid_output`, `expired`. Results over 64 KB are not inlined in feed/callback bodies: they carry `result_url` instead (fetch it with the same client header).
+
+**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 5xx or network error: one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. Invalid JSON/schema: one immediate stricter retry, then an attempt. Service restart: running tasks go back to `queued`; nothing is lost.
+
+## 6. Being told it is done
+
+Use any combination; all return the same object.
+
+**Poll:** `GET /tasks/{id}`; after downtime reconcile with `GET /tasks?status=done&since=<iso>`.
+
+**Pull feed** (recommended for apps that restart or sit behind NAT). Keep the cursor in your database:
+
+```python
+import json, urllib.request
+BASE, H = "http://192.168.3.27:8100/api/v1", {"X-Intello-Client": "my-project"}
+cursor = load_cursor() or "0"
+while True:
+    req = urllib.request.Request(f"{BASE}/tasks/events?since={cursor}&wait=30&limit=100", headers=H)
+    out = json.load(urllib.request.urlopen(req, timeout=40))
+    for ev in out["events"]:
+        if ev["event"] == "task.done":
+            store_result(ev["task_id"], ev["result"], ev["metadata"])
+            post(f"{BASE}/tasks/{ev['task_id']}/ack")           # lets Lintello drop the result text
+    cursor = out["cursor"]; save_cursor(cursor)                 # after storing, so each event is seen exactly once
+```
+Events are kept 14 days. A cursor is an opaque integer string; pass back the last one you stored.
+
+**Callback** (push). `POST` to your URL with the result object plus `event` (`task.done`…) and `attempt`, and these headers:
+
+| Header | Value |
+|---|---|
+| `X-Intello-Event` | `task.done`, `task.failed`, … |
+| `X-Intello-Delivery` | `<delivery-id>:<try>`, unique per try |
+| `X-Intello-Timestamp` | unix seconds; reject if older than 5 minutes |
+| `X-Intello-Signature` | `sha256=` + hex `HMAC-SHA256(callback_secret, timestamp + "." + raw_body)` |
+
+Get your `callback_secret` from `GET /me`. Verify on the **raw** body:
+
+```python
+import hmac, hashlib, time
+def verify(secret: str, headers, raw_body: bytes) -> bool:
+    ts = headers["X-Intello-Timestamp"]
+    if abs(time.time() - int(ts)) > 300:
+        return False
+    want = hmac.new(secret.encode(), ts.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(headers["X-Intello-Signature"], f"sha256={want}")
+```
+```js
+// Node: const crypto = require("crypto")
+const ok = (secret, h, raw) => Math.abs(Date.now()/1000 - +h["x-intello-timestamp"]) < 300 &&
+  crypto.timingSafeEqual(Buffer.from(h["x-intello-signature"]),
+    Buffer.from("sha256=" + crypto.createHmac("sha256", secret).update(h["x-intello-timestamp"] + "." + raw).digest("hex")));
+```
+Delivery is at-least-once, 10 s timeout, retried after 30 s, 2 min, 10 min, 1 h, 6 h, then given up (the result stays available by poll and feed). De-duplicate on `task_id` + `attempt`. Callback URLs may be LAN addresses; link-local, multicast and reserved addresses are refused (checked at submit and again at delivery). Test your receiver with `POST /tasks/test-callback`.
+
+## 7. Any API behind the same throttle (upstream tasks)
+
+Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL, allowed `path_prefix`, how the key is attached, quota rules). Currently declared: `google-books` (1000/day resetting at Pacific midnight, 100/min).
+
+```json
+{"upstream": "google-books", "kind": "isbn-lookup", "key": "isbn:9780141036144", "mode": "idle",
+ "request": {"method": "GET", "path": "/books/v1/volumes", "query": {"q": "isbn:9780141036144", "maxResults": 1}}}
+```
+Result: `{"http": {"status": 200, "json": {…}}}` (or `"text"`). You cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`, `#`), and the API key is never returned. `429`, or a `403` mentioning quota, holds the upstream (no attempt used); `5xx` is an attempt; other `4xx` (e.g. `404`) is returned as the answer. `idle` spreads calls so the daily budget lasts all day; `normal` goes at once. **Google Books currently needs a key**: set `GOOGLE_BOOKS_API_KEY` on the service (a project with the Books API enabled). Without one, submitting returns `422 no_capable_model`; the shared keyless quota is exhausted and the existing Google AI keys do not have Books enabled.
+
+## 8. Feeding quality back
+
+`POST /tasks/{id}/feedback {"score": 0.0–1.0}` after your own check (spelling fidelity, identification confirmed…). A score below 0.5 counts as a failure at that input size for that model and task `kind`. `GET /models/performance?model=<name>` shows success and latency per input-size band, the learned `learned_ceiling`, and `by_kind` quality. The ceiling is soft: it only redirects a task while another capable model exists, and only the last 30 days count.
+
+## 9. Discovering what is available
+
+`GET /models?available=true&needs=vision&min_tier=medium&context_tokens=60000` returns each model with `declared_context`, `effective_context` (learned), `features`, `accounts` with live `quota`, `observed` statistics and `fits` (could it take that task now-ish). `kind` is `llm` or `http`. Filters are optional.
+
+## 10. Errors
+
+HTTP body: `{"error": {"code", "message", …}}`.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `invalid_json` | body is not JSON |
+| 401 | `unauthorized` | key required/unknown (only when `INTELLO_TASK_AUTH=key`) |
+| 404 | `not_found` | no such task for your client (tasks are private to a client) |
+| 409 | `key_conflict` · `task_running` · `not_queued` · `not_final` | idempotency conflict; cannot change/cancel a running task |
+| 413 | `input_too_large` · `batch_too_large` | use `input.ref`; max 500 per batch |
+| 422 | `invalid_task` | field error (message says which) |
+| 422 | `no_capable_model` | nothing configured can ever serve it; body has `failed_constraint` (`needs`, `min_tier`, `context_tokens`, `max_cost_usd`) and `closest_model` |
+| 422 | `unknown_upstream` · `input_ref_unsafe` · `callback_url_unsafe` · `invalid_cursor` | |
+| 429 | `client_cap` | your daily task cap (if one was set) |
+
+## 11. Testing your integration
+
+1. **Dry run first:** `POST /tasks/validate` with your real payload shows what it normalises to, which models qualify, and whether one has a slot now. No quota is used.
+2. **Smoke test:** `python3 tools/lintello_smoke.py http://192.168.3.27:8100 --client my-project` (stdlib only, ~2 real model calls). Add `--callback-url http://you:port/hook` to test your signature code, or `--upstream google-books --path /books/v1/volumes --query q=isbn:9780141036144`.
+3. **Callback receiver:** `POST /tasks/test-callback {"url": …}` sends one signed `task.test` event. Your handler should return 2xx.
+4. **Fake server while building:** the formats above are stable; implement your client against a stub that returns the result object, then switch the base URL.
+5. **Use a per-project client name** (`X-Intello-Client`) so stats, isolation and fair-share work per project.
+6. **Idempotency keys:** derive `key` from your own record id (`book-4821/ch-07`); resubmitting after a crash returns the existing task.
+7. **Backfills:** submit with `mode: idle`, a generous `expires_at`, and use `POST /tasks/batch`; they will trickle through spare capacity without hurting interactive work.
+
+## 12. Current deployment notes
+
+- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
+- Declared limits and reset times are unverified except where `source` is `header` (Groq). Google and OpenRouter send no rate-limit headers, so their counts are local.
+- The header probe makes one 1-token call per LLM account every 6 hours (`INTELLO_PROBE_HOURS`, 0 = off).
+- The old synchronous routes report their usage and provider headers to the same gate when the full application runs; the lean deployment has no synchronous routes.
+- State survives restarts (`/data` volume): tasks, events, quota counts and the last provider headers.

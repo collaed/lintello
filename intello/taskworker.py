@@ -21,11 +21,13 @@ import jsonschema
 from . import llmcall, netsafe
 from .log import log
 from .registry import TIERS
+from .quota import parse_duration
 from .tasks import BACKOFF_S
 
 TICK_S = float(os.environ.get("INTELLO_TASK_TICK", "2"))
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
+PROBE_TIMEOUT_S = 20
 INPUT_FETCH_MAX = 5_000_000
 
 SYSTEM = ("You are completing a background task for another application. Follow the instruction exactly "
@@ -64,18 +66,20 @@ def parse_output(text: str, output: dict):
 
 class Worker:
     def __init__(self, store, gate, registry, caller=None, transport=None, env=os.environ, fetch=None, perf=None,
-                 resolver=None):
+                 resolver=None, http=None):
         self.store, self.gate, self.reg, self.env = store, gate, registry, env
         self.perf = perf
         self._resolve = {"resolve": resolver} if resolver else {}
         self.caller = caller or self._default_caller
         self.transport = transport      # httpx transport for callbacks (tests)
         self.fetch = fetch or self._default_fetch
+        self.http = http or self._default_http
         self.busy: dict[str, int] = {}
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
         self._stop = False
+        self._probing = False
 
     # ---- provider call -------------------------------------------------
     async def _default_caller(self, cand, messages, max_tokens):
@@ -91,7 +95,50 @@ class Worker:
         return r.text
 
     # ---- one task ------------------------------------------------------
+    async def _default_http(self, method, url, params, body, headers):
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as c:
+            r = await c.request(method, url, params=params, json=body, headers=headers)
+        return r.status_code, dict(r.headers), r.text[:2_000_000]
+
+    async def run_http(self, row: dict, cand):
+        """A task against an upstream API: throttled by the gate like a model call, answer returned as data."""
+        s, now = self.store, self.store.clock
+        tid, mode = row["task_id"], row["mode"]
+        up = self.reg.upstreams[cand.model.model_id]
+        spec = json.loads(row["input_text"])
+        params, headers = dict(spec["query"]), {"Accept": "application/json"}
+        key, auth = cand.account.api_key(self.env), up.get("auth", {})
+        if key:
+            if auth.get("in") == "header":
+                headers[auth["name"]] = auth.get("prefix", "") + key
+            else:
+                params[auth.get("name", "key")] = key
+        try:
+            status, h, text = await self.http(spec["method"], up["base_url"].rstrip("/") + spec["path"], params,
+                                              spec["body"], headers)
+        except httpx.HTTPError as e:
+            self.gate.failed(cand, None, "timeout")
+            return self._attempt_failed(tid, "provider_error", type(e).__name__)
+        low = text[:400].lower()
+        if status == 429 or (status == 403 and ("quota" in low or "ratelimit" in low or "rate limit" in low)):
+            wait = parse_duration((h.get("retry-after") or h.get("Retry-After"))) or (60 if status == 429 else 3600)
+            self.gate.failed(cand, wait, str(status))
+            self.gate.hold(cand, now() + wait, str(status))
+            return s.retry_later(tid, 0, count_attempt=False)
+        if status >= 500:
+            self.gate.failed(cand, None, f"HTTP {status}")
+            return self._attempt_failed(tid, "provider_error", f"upstream HTTP {status}")
+        self.gate.record(cand, 1, mode, h)       # provider-counted, including 4xx answers
+        self.gate.succeeded(cand)
+        try:
+            res = {"http": {"status": status, "json": json.loads(text)}}
+        except ValueError:
+            res = {"http": {"status": status, "text": text}}
+        s.complete(tid, res, {"input_tokens": 0, "output_tokens": 0}, cand.model.name)
+
     async def run_task(self, row: dict, cand):
+        if cand.model.kind == "http":
+            return await self.run_http(row, cand)
         s, now = self.store, self.store.clock
         tid, out = row["task_id"], json.loads(row["output"])
         mode = row["mode"]
@@ -109,6 +156,7 @@ class Worker:
                 res = await self.caller(cand, build_messages(row["prompt"], text, out, strict), out["max_tokens"])
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers)
+                self.gate.succeeded(cand)
                 ok, parsed = parse_output(res.content, out)
                 self._perf(cand, row, res.input_tokens or est_in, "ok" if ok else
                            ("empty" if not res.content.strip() else "invalid_output"), lat, res.output_tokens)
@@ -125,6 +173,9 @@ class Worker:
             if e.kind in ("context_overflow", "server", "network"):
                 self._perf(cand, row, est, {"context_overflow": "overflow", "server": "server",
                                             "network": "timeout"}[e.kind], None, 0)
+            if e.kind in ("rate_limit", "server", "network"):
+                self.gate.failed(cand, e.retry_after if e.kind == "rate_limit" else None,
+                                 {"rate_limit": "429", "server": f"HTTP {e.status}", "network": "timeout"}[e.kind])
             if e.kind == "rate_limit":
                 self.gate.hold(cand, now() + (e.retry_after or 60), "429")
                 s.retry_later(tid, 0, count_attempt=False)
@@ -204,15 +255,35 @@ class Worker:
         for d in rows:
             await self._deliver(d)
 
+    def _signed_headers(self, secret: str, body: bytes, event: str, delivery: str) -> dict:
+        ts = str(int(self.store.clock()))
+        sig = hmac.new(secret.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+        return {"Content-Type": "application/json", "X-Intello-Event": event, "X-Intello-Delivery": delivery,
+                "X-Intello-Timestamp": ts, "X-Intello-Signature": f"sha256={sig}"}
+
+    async def test_delivery(self, client: dict, url: str) -> dict:
+        """Send one signed sample `task.done` to `url` right now (not stored, not retried)."""
+        netsafe.check_url(url, **self._resolve)
+        body = json.dumps({"event": "task.test", "attempt": 1, "task_id": "tsk_test", "kind": "callback-test",
+                           "key": None, "status": "done", "result": {"text": "sample"}, "model_used": "none",
+                           "usage": {"input_tokens": 0, "output_tokens": 0}, "attempts": 1, "error": None,
+                           "metadata": {"test": True}}).encode()
+        headers = self._signed_headers(self.store.client_secret(client["client_id"]), body, "task.test",
+                                       f"test-{os.urandom(4).hex()}:1")
+        try:
+            async with httpx.AsyncClient(timeout=CALLBACK_TIMEOUT_S, follow_redirects=False,
+                                         transport=self.transport) as c:
+                r = await c.post(url, content=body, headers=headers)
+            return {"delivered": 200 <= r.status_code < 300, "http_status": r.status_code,
+                    "signed": f"HMAC-SHA256(callback_secret, timestamp + '.' + raw_body); timestamp {headers['X-Intello-Timestamp']}"}
+        except httpx.HTTPError as e:
+            return {"delivered": False, "http_status": None, "error": type(e).__name__}
+
     async def _deliver(self, d):
         s = self.store
         body = d["body"].encode()
-        ts = str(int(s.clock()))
-        secret = s.client_secret(d["client_id"]).encode()
-        sig = hmac.new(secret, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
-        headers = {"Content-Type": "application/json", "X-Intello-Event": d["event"],
-                   "X-Intello-Delivery": f"{d['delivery_id']}:{d['tries'] + 1}", "X-Intello-Timestamp": ts,
-                   "X-Intello-Signature": f"sha256={sig}"}
+        headers = self._signed_headers(s.client_secret(d["client_id"]), body, d["event"],
+                                       f"{d['delivery_id']}:{d['tries'] + 1}")
         status, detail = "pending", ""
         try:
             netsafe.check_url(d["url"], **self._resolve)  # re-check: DNS may have changed since submit
@@ -248,16 +319,19 @@ class Worker:
         seen = set()
         for cand in sorted(self.reg.candidates(self.env), key=lambda c: (c.model.cost_in, TIERS[c.model.tier])):
             a = cand.account.name
-            if a in seen:
+            if a in seen or cand.model.kind != "llm":
                 continue
             seen.add(a)
             last = max(self.gate.last_observed(a), self._last_probe.get(a, 0))
             if now - last < PROBE_HOURS * 3600 or not self.gate.check(cand, 1, "idle", now).allowed:
                 continue
             self._last_probe[a] = now
+            self.gate.mark_probed(a, now)          # persisted: a restart does not re-probe everything
             try:
-                r = await self.caller(cand, [{"role": "user", "content": "ok"}], 1)
+                r = await asyncio.wait_for(self.caller(cand, [{"role": "user", "content": "ok"}], 1), PROBE_TIMEOUT_S)
                 self.gate.record(cand, r.input_tokens + r.output_tokens, "idle", r.headers)
+            except asyncio.TimeoutError:
+                self.gate.failed(cand, None, "probe timeout")
             except llmcall.ProviderError as e:
                 if e.headers:
                     self.gate.observe(cand, e.headers)
@@ -265,6 +339,14 @@ class Worker:
                     self.gate.hold(cand, now + (e.retry_after or 60), "429")
                 elif e.kind == "auth":   # bad key or no credit (401/402/403): park the whole account
                     self.gate.hold(cand, now + 3600, e.kind, scope="account")
+
+    async def _probe_bg(self):
+        try:
+            await self.probe()
+        except Exception:
+            log.warning("probe failed", exc_info=True)
+        finally:
+            self._probing = False
 
     # ---- lifecycle -----------------------------------------------------
     async def run_forever(self):
@@ -274,7 +356,11 @@ class Worker:
             try:
                 await self.tick()
                 await self.deliver_due()
-                await self.probe()
+                if not self._probing:                  # never let a slow provider block matching
+                    self._probing = True
+                    t = asyncio.create_task(self._probe_bg())
+                    self._tasks.add(t)
+                    t.add_done_callback(self._tasks.discard)
                 if time.time() - last_purge > 3600:
                     self.store.purge()
                     last_purge = time.time()

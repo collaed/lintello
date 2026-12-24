@@ -519,6 +519,314 @@ def test_header_source_reported_even_when_equal_to_local_count():
     assert e.gate.snapshot()[0]["rules"][0]["source"] == "header"
 
 
+# ---- upstream APIs behind the same gate -----------------------------------
+UP_REG = json.loads(json.dumps(REG))
+UP_REG["upstreams"] = {"books": {
+    "base_url": "https://books.example", "path_prefix": "/v1/", "auth": {"in": "query", "name": "key", "env": ["BOOKS_KEY"]},
+    "limits": [{"unit": "requests", "amount": 10, "per": "day", "mode": "fixed", "reset": {"at": "00:00", "tz": "UTC"}}]}}
+
+
+def _http_env(handler):
+    calls = []
+
+    async def http(method, url, params, body, headers):
+        calls.append((method, url, dict(params), body))
+        return handler(len(calls))
+    e = Env(reg=UP_REG, env={**ENV, "BOOKS_KEY": "sekret"})
+    e.worker.http = http
+    e.calls_http = calls
+    return e
+
+
+def test_upstream_task_is_throttled_by_the_gate_and_returns_data():
+    e = _http_env(lambda n: (200, {}, '{"totalItems": 3}'))
+    s, t = e.store.submit(e.client, {"upstream": "books", "key": "isbn-1",
+                                      "request": {"path": "/v1/volumes", "query": {"q": "isbn:123"}}})
+    assert s == 202
+    e.run(e.cycle())
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    assert v["status"] == "done" and v["result"] == {"http": {"status": 200, "json": {"totalItems": 3}}}
+    assert e.calls_http[0][1] == "https://books.example/v1/volumes" and e.calls_http[0][2]["key"] == "sekret"
+    assert "sekret" not in json.dumps(v)                            # the key never reaches the client
+    assert e.calls == []                                            # no LLM was involved
+    snap = next(m for m in e.gate.snapshot() if m["account"] == "up:books")
+    assert snap["rules"][0]["used"] == 1
+
+
+def test_upstream_429_and_quota_403_hold_without_costing_an_attempt():
+    e = _http_env(lambda n: (429, {"retry-after": "120"}, "slow") if n == 1 else (200, {}, "{}"))
+    _, t = e.store.submit(e.client, {"upstream": "books", "request": {"path": "/v1/volumes"}})
+    e.run(e.cycle())
+    row = e.store.row(t["task_id"])
+    assert row["status"] == "queued" and row["attempts"] == 0
+    cand = [c for c in e.reg.candidates(e.worker.env) if c.account.name == "up:books"][0]
+    assert abs(e.gate.held_until(cand) - (T0 + 120)) < 1
+    e.t[0] += 130
+    e.run(e.cycle())
+    assert e.store.row(t["task_id"])["status"] == "done"
+    e2 = _http_env(lambda n: (403, {}, '{"error": {"errors": [{"reason": "dailyLimitExceeded"}], "message": "Quota exceeded"}}'))
+    _, t2 = e2.store.submit(e2.client, {"upstream": "books", "request": {"path": "/v1/volumes"}})
+    e2.run(e2.cycle())
+    assert e2.store.row(t2["task_id"])["status"] == "queued" and e2.store.row(t2["task_id"])["attempts"] == 0
+
+
+def test_upstream_404_is_an_answer_5xx_is_an_attempt():
+    e = _http_env(lambda n: (404, {}, '{"error": "no such volume"}'))
+    _, t = e.store.submit(e.client, {"upstream": "books", "request": {"path": "/v1/volumes/x"}})
+    e.run(e.cycle())
+    assert e.store.get(e.client["client_id"], t["task_id"])["result"]["http"]["status"] == 404
+    e5 = _http_env(lambda n: (503, {}, "down"))
+    _, t5 = e5.store.submit(e5.client, {"upstream": "books", "request": {"path": "/v1/volumes"}, "max_attempts": 1})
+    e5.run(e5.cycle())
+    assert e5.store.get(e5.client["client_id"], t5["task_id"])["status"] == "failed"
+
+
+def test_upstream_request_validation_blocks_escapes():
+    e = _http_env(lambda n: (200, {}, "{}"))
+    bad = ["/other/x", "/v1/../admin", "//evil.example/v1/x", "/v1/x?key=1", "/v1/@evil", "/v1/x#f"]
+    for path in bad:
+        try:
+            e.store.submit(e.client, {"upstream": "books", "request": {"path": path}})
+            assert False, path
+        except tasks.TaskError as x:
+            assert x.status == 422, path
+    try:
+        e.store.submit(e.client, {"upstream": "nope", "request": {"path": "/v1/x"}})
+        assert False
+    except tasks.TaskError as x:
+        assert x.body["error"]["code"] == "unknown_upstream"
+
+
+def test_upstream_calls_are_spread_by_the_idle_threshold():
+    e = _http_env(lambda n: (200, {}, "{}"))
+    for i in range(10):
+        e.store.submit(e.client, {"upstream": "books", "key": f"k{i}", "request": {"path": "/v1/volumes"}})
+    for _ in range(12):
+        e.run(e.cycle())
+    done = sum(1 for t in e.store.list(e.client["client_id"]) if t["status"] == "done")
+    assert 0 < done < 10      # idle work stops at the fill threshold instead of draining the daily budget
+
+
+def test_validate_is_a_dry_run_with_a_matching_preview():
+    e = Env()
+    out = e.store.validate(e.client, {**BODY, "needs": ["vision"], "min_tier": "medium"})
+    assert out["valid"] and out["capable_models"] == ["big"] and out["normalised"]["context_tokens"] > 0
+    assert out["normalised"]["needs"] == ["text", "vision"]
+    assert e.store.list(e.client["client_id"]) == []                       # nothing was stored
+    try:
+        e.store.validate(e.client, {**BODY, "needs": ["telepathy"]})
+        assert False
+    except tasks.TaskError as x:
+        assert x.body["error"]["code"] == "no_capable_model"
+
+
+def test_test_callback_sends_a_verifiable_signature():
+    seen = []
+    e = Env(transport=httpx.MockTransport(lambda r: (seen.append(r), httpx.Response(204))[1]),
+            resolver=lambda h, p, **k: [(2, 1, 6, "", ("192.168.3.5", p))])
+    out = e.run(e.worker.test_delivery(e.client, "http://brainycat.lan:9000/hook"))
+    assert out["delivered"] and out["http_status"] == 204
+    r = seen[0]
+    secret = e.store.client_secret(e.client["client_id"])
+    want = hmac.new(secret.encode(), r.headers["x-intello-timestamp"].encode() + b"." + r.content, hashlib.sha256).hexdigest()
+    assert r.headers["x-intello-signature"] == f"sha256={want}" and r.headers["x-intello-event"] == "task.test"
+    assert e.store.list(e.client["client_id"]) == []
+
+
+def test_keyless_upstream_with_key_required_is_rejected_clearly():
+    reg = json.loads(json.dumps(UP_REG))
+    reg["upstreams"]["books"]["key_required"] = True
+    e = Env(reg=reg)                                   # no BOOKS_KEY in env
+    try:
+        e.store.submit(e.client, {"upstream": "books", "request": {"path": "/v1/volumes"}})
+        assert False
+    except tasks.TaskError as x:
+        assert x.body["error"]["code"] == "no_capable_model"
+
+
+# ---- adaptive back-off and cooldown ---------------------------------------
+from intello import pacer as pc  # noqa: E402
+
+
+def _tiny(e):
+    return [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]
+
+
+def _calls_every(e, cand, n, spacing):
+    """n calls of ours, `spacing` seconds apart, ending now."""
+    e.t[0] -= spacing * (n - 1)
+    for _ in range(n):
+        e.gate.record(cand, 1, "idle")
+        e.t[0] += spacing
+    e.t[0] -= spacing
+
+
+def test_failure_cools_down_then_restarts_at_half_speed_below_the_failing_rate():
+    e = Env()
+    tiny = _tiny(e)
+    _calls_every(e, tiny, 7, 5.0)                       # we were calling every 5 s (12 per minute) when it failed
+    until = e.gate.failed(tiny, None, "429")
+    assert 30 <= until - e.t[0] <= 33                    # first cooldown: 30 s plus up to 10 % jitter
+    d = e.gate.check(tiny, 1, "interactive")
+    assert not d.allowed and "cooling down" in d.reasons[0]   # cooldown blocks every mode
+    e.t[0] = until + 0.1
+    st = e.gate.pacer.state(tiny.key, e.t[0])
+    assert st["state"] == "recovering"
+    assert abs(st["failed_at_interval_s"] - 5.0) < 0.01
+    assert abs(st["safe_interval_s"] - 5.0 / pc.BETA) < 0.01          # ceiling: 85 % of the failing rate
+    assert abs(st["current_interval_s"] - 2 * 5.0 / pc.BETA) < 0.01   # slow start: half the safe rate
+
+
+def test_ramp_is_gentle_and_never_passes_the_safe_ceiling():
+    e = Env()
+    tiny = _tiny(e)
+    _calls_every(e, tiny, 7, 5.0)
+    e.t[0] = e.gate.failed(tiny, None, "429") + 0.1
+    safe = 5.0 / pc.BETA
+    seen = []
+    for _ in range(600):
+        if not e.gate.check(tiny, 1, "idle").allowed:
+            e.t[0] += 1.0
+            continue
+        e.gate.record(tiny, 1, "idle")
+        e.gate.succeeded(tiny)
+        seen.append(e.gate.pacer.state(tiny.key, e.t[0])["current_interval_s"])
+    assert seen == sorted(seen, reverse=True)                              # only ever speeds up
+    assert all(b / a >= pc.STEP - 0.005 for a, b in zip(seen, seen[1:]))   # by small steps
+    assert min(seen) >= round(safe, 2)                                     # never faster than the ceiling
+    assert abs(seen[-1] - safe) < 0.02                                     # and it does get there
+
+
+def test_failing_again_slows_the_ceiling_and_doubles_the_cooldown():
+    e = Env()
+    tiny = _tiny(e)
+    _calls_every(e, tiny, 7, 5.0)
+    u1 = e.gate.failed(tiny, None, "429")
+    cap1 = e.gate.pacer.state(tiny.key, u1 + 1)["safe_interval_s"]
+    e.t[0] = u1 + 0.1
+    for _ in range(40):                                  # ramp all the way to the ceiling
+        if e.gate.check(tiny, 1, "idle").allowed:
+            e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
+        e.t[0] += 1.0
+    u2 = e.gate.failed(tiny, None, "429")                # even the ceiling was too much
+    st = e.gate.pacer.state(tiny.key, u2 + 1)
+    assert st["safe_interval_s"] > cap1 * 1.1            # a new, slower ceiling
+    assert 60 <= u2 - e.t[0] <= 66                       # cooldown doubled: 60 s
+
+
+def test_a_failure_with_no_evidence_of_a_too_fast_pace_only_cools_down():
+    e = Env()
+    tiny = _tiny(e)
+    e.gate.record(tiny, 1, "idle")                       # one lone call, then the service falls over
+    until = e.gate.failed(tiny, None, "503")
+    e.t[0] = until + 0.1
+    st = e.gate.pacer.state(tiny.key, e.t[0])
+    assert st["safe_interval_s"] is None                 # no invented speed limit
+    assert e.gate.check(tiny, 1, "idle").allowed         # first call after the cooldown is the probe
+
+
+def test_retry_after_is_honoured_exactly():
+    e = Env()
+    tiny = _tiny(e)
+    until = e.gate.failed(tiny, 120.0, "429")
+    assert until == e.t[0] + 120
+
+
+def test_sustained_clean_running_relaxes_the_ceiling_and_finally_forgets():
+    e = Env()
+    tiny = _tiny(e)
+    _calls_every(e, tiny, 7, 5.0)
+    e.t[0] = e.gate.failed(tiny, None, "429") + 0.1
+    for _ in range(600):
+        if e.gate.check(tiny, 1, "idle").allowed:
+            e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
+        e.t[0] += 1.0
+    caps = []
+    for _ in range(6):
+        e.t[0] += pc.RELAX_S + 1
+        e.gate.check(tiny, 1, "idle")                    # relaxation happens as pacing is consulted
+        caps.append(e.gate.pacer.state(tiny.key, e.t[0]).get("safe_interval_s"))
+    assert caps[0] and caps[0] < 5.0 / pc.BETA           # the ceiling creeps up (spacing shrinks)
+    assert caps[-1] is None                              # eventually the trouble is forgotten
+    assert e.gate.pacer.state(tiny.key, e.t[0]) == {"state": "normal"}
+
+
+def test_interactive_ignores_recovery_spacing_but_not_cooldown():
+    e = Env()
+    tiny = _tiny(e)
+    _calls_every(e, tiny, 7, 5.0)
+    e.t[0] = e.gate.failed(tiny, None, "429") + 0.1
+    e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
+    assert not e.gate.check(tiny, 1, "idle").allowed          # inside the recovery spacing
+    assert e.gate.check(tiny, 1, "interactive").allowed       # an interactive call may test the water
+
+
+def test_pacing_state_survives_a_restart_and_is_reported_by_quota():
+    e = Env()
+    tiny = _tiny(e)
+    _calls_every(e, tiny, 5, 4.0)
+    until = e.gate.failed(tiny, None, "503")
+    g2 = quota.Gate(e.reg, e.gate.db_path, lambda: e.t[0], ENV)
+    assert not g2.check(tiny, 1, "idle").allowed
+    snap = next(m for m in g2.snapshot() if m["model"] == "tiny")
+    assert snap["pacing"]["state"] == "cooling" and snap["pacing"]["cooldown_until"] == until
+
+
+def test_worker_5xx_triggers_cooldown_and_success_eases_it():
+    seq = iter([llmcall.ProviderError("server", 503, "down"), llmcall.CallResult("ok", 5, 5, {}),
+                llmcall.CallResult("ok", 5, 5, {})])
+
+    async def caller(cand, messages, max_tokens):
+        r = next(seq)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    reg = json.loads(json.dumps(REG))
+    del reg["models"]["big"]
+    e = Env(reg=reg, caller=caller)
+    e.submit(max_attempts=5)
+    e.run(e.cycle())
+    tiny = _tiny(e)
+    assert e.gate.pacer.state(tiny.key, e.t[0])["state"] == "cooling"
+    e.t[0] += 400                                         # past cooldown and the task's own back-off
+    e.run(e.cycle())
+    st = e.gate.pacer.state(tiny.key, e.t[0])
+    assert e.store.list(e.client["client_id"])[0]["status"] == "done" and st["failures"] == 1
+
+
+def test_probe_runs_once_per_account_survives_restart_and_cannot_block_matching():
+    import intello.taskworker as tw
+    calls = []
+
+    async def caller(cand, messages, max_tokens):
+        calls.append(cand.account.name)
+        return llmcall.CallResult("ok", 1, 1, {})
+    e = Env(caller=caller)
+    old = tw.PROBE_HOURS
+    tw.PROBE_HOURS = 6
+    try:
+        e.run(e.worker.probe())
+        assert sorted(calls) == ["a-big", "a-lite"]                       # one call per account
+        w2 = taskworker.Worker(e.store, e.gate, e.reg, caller, env=ENV)    # "restart": new worker, same database
+        e.run(w2.probe())
+        assert len(calls) == 2                                            # not re-probed
+        e.t[0] += 7 * 3600
+        e.run(w2.probe())
+        assert len(calls) == 4                                            # due again after PROBE_HOURS
+    finally:
+        tw.PROBE_HOURS = old
+
+    async def hang(cand, messages, max_tokens):
+        await asyncio.sleep(60)
+    e2 = Env(caller=hang)
+    tw.PROBE_TIMEOUT_S, saved = 0.05, tw.PROBE_TIMEOUT_S
+    tw.PROBE_HOURS = 6
+    try:
+        e2.run(e2.worker.probe())                                         # returns promptly instead of hanging
+    finally:
+        tw.PROBE_TIMEOUT_S, tw.PROBE_HOURS = saved, old
+
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))

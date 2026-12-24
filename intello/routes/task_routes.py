@@ -48,6 +48,31 @@ async def submit(request: Request):
     return JSONResponse(body, status_code=status)
 
 
+@router.post("/tasks/validate")
+async def validate(request: Request):
+    """Dry run: validates the task and shows how it would be matched, without queuing it."""
+    return _store().validate(_client(request), await _json(request))
+
+
+@router.post("/tasks/test-callback")
+async def test_callback(request: Request):
+    """Send one signed sample delivery to {"url": ...} so you can check your signature code."""
+    from intello import netsafe
+    url = (await _json(request)).get("url", "")
+    try:
+        return await state["worker"].test_delivery(_client(request), url)
+    except netsafe.UnsafeURL as e:
+        raise TaskError(422, "callback_url_unsafe", str(e))
+
+
+@router.get("/ping")
+async def ping(request: Request):
+    c = _client(request)
+    return {"ok": True, "service": "intello-tasks", "time": _store().clock(), "client_id": c["client_id"],
+            "auth_mode": AUTH_MODE(), "models": len(state["registry"].models),
+            "upstreams": sorted(state["registry"].upstreams)}
+
+
 @router.post("/tasks/batch")
 async def submit_batch(request: Request):
     items = (await _json(request)).get("tasks")
@@ -151,6 +176,7 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
             snap = next((x for x in snaps.get(m.name, []) if x["account"] == an), None)
             accts.append({"account": an, "has_key": bool(a.api_key(env)),
                           "held_until": snap["held_until"] if snap else None,
+                          "pacing": snap["pacing"] if snap else None,
                           "quota": snap["rules"] if snap else None})
         has_key = any(a["has_key"] for a in accts)
         fits = (set(want) <= m.features and TIERS[m.tier] >= TIERS[min_tier]
@@ -158,7 +184,7 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
         if available and not has_key:
             continue
         out.append({
-            "name": m.name, "provider": m.provider, "model_id": m.model_id, "tier": m.tier,
+            "name": m.name, "kind": m.kind, "provider": m.provider, "model_id": m.model_id, "tier": m.tier,
             "features": sorted(m.features), "declared_context": m.context_window,
             "effective_context": rep["effective_context"], "learned_ceiling": rep["learned_ceiling"],
             "max_output_tokens": m.max_output_tokens, "paid": m.paid,

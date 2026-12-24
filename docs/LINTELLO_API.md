@@ -269,9 +269,20 @@ Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only ret
 
 ### 9b. Canaries: models are tested before you meet them
 
-Once a day per model and account (`INTELLO_CANARY_HOURS`, 0 = off), on idle budget, Lintello asks a small synthetic question with one right answer. It never contains client text. A model that gives two wrong or no answers in a row, or that the provider reports as retired (`model_gone`) or without any free quota (`no_quota`), is **blocked from matching until a canary passes**; `explain` and `validate` then show the reason `canary_failed`. A model with `"probation": true` in the registry is not matched before its first pass (reason `probation`). The last result is in `GET /models` under `accounts[].canary`, and the runs are in the ledger as `kind: "canary"`. A 429 or a rejected key says nothing about the model and is not counted. It checks that a model answers, follows an instruction and returns valid JSON; it does not test vision or long inputs.
+Once a day per model and account (weekly on an account with a monthly budget; `INTELLO_CANARY_HOURS`, 0 = off), on idle budget, Lintello asks a small synthetic question with one right answer. It never contains client text. A model that gives two wrong or no answers in a row, or that the provider reports as retired (`model_gone`) or without any free quota (`no_quota`), is **blocked from matching until a canary passes**; `explain` and `validate` then show the reason `canary_failed`. A model with `"probation": true` in the registry is not matched before its first pass (reason `probation`). The last result is in `GET /models` under `accounts[].canary`, and the runs are in the ledger as `kind: "canary"`. A 429 or a rejected key says nothing about the model and is not counted. It checks that a model answers, follows an instruction and returns valid JSON; it does not test vision or long inputs.
 
 Operator: `DELETE /api/v1/admin/holds/{account}?model=...` lifts a hold early, for example after topping up credit (an account without credit is otherwise parked for 24 h).
+
+### 9c. The custodian: the model list is reviewed every day
+
+Once a day (`INTELLO_CUSTODIAN_HOURS`, 0 = off) Lintello lists what each provider offers (this uses no completion quota) and compares it with its registry:
+
+* a **new free model** is added on probation, at most 4 per provider per run and 12 in total; you can be matched to it only after a canary has passed. Its tier is at most `medium`, because a name proves nothing about quality;
+* a model that is **no longer free** is disabled at once (reason `no_longer_free`), and enabled again if it becomes free;
+* a model that is no longer listed, or whose context window changed, is reported; the canary decides whether it still works;
+* a model it added that fails for a week is dropped and not retried for a month.
+
+`GET /models/changes` shows what it did (last 30 runs) and `POST /admin/custodian/run` runs it now. So model names can come and go: prefer `min_tier`, `needs` and `providers` over fixed `models` lists where you can. Entries curated in `config/models.json` are never edited; a person promotes a model by adding it there.
 
 ## 10. Errors
 

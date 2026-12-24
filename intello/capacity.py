@@ -32,7 +32,8 @@ def _rule_calls(rule, st, within, tpc, now):
 
 
 def _p50(perf, cand) -> float:
-    return max(((perf.latency(cand.model.name) if perf else None) or {}).get("p50_s") or 5.0, 0.2)
+    guess = 5.0 if cand.model.kind == "llm" else 1.0
+    return max(((perf.latency(cand.model.name) if perf else None) or {}).get("p50_s") or guess, 0.2)
 
 
 def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
@@ -63,7 +64,7 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
     serial = within / _p50(perf, cand) * cand.account.max_concurrency
     if serial < model_calls:
         model_calls, why = serial, ("one call at a time (measured latency)" if lat
-                                    else "one call at a time (latency unknown, 5 s assumed)")
+                                    else "one call at a time (latency unknown, assumed)")
     return model_calls, acct_calls, why
 
 

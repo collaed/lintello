@@ -87,6 +87,7 @@ class Worker:
         self.transport = transport      # httpx transport for callbacks (tests)
         self.fetch = fetch or self._default_fetch
         self.http = http or self._default_http
+        self.custodian = None           # daily review of the providers' model lists (custodian.py)
         self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
         self._tasks: set = set()
@@ -470,6 +471,8 @@ class Worker:
         try:
             await self.probe()
             await self.run_canary()
+            if self.custodian:
+                await self.custodian.run_if_due()
         except Exception:
             log.warning("probe failed", exc_info=True)
         finally:

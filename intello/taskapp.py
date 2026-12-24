@@ -14,7 +14,7 @@ if _data:
     for var, name in (("TASKS_DB", "tasks.db"), ("QUOTA_DB", "quota.db"), ("PERF_DB", "perf.db")):
         os.environ.setdefault(var, os.path.join(_data, name))
 
-from intello import gatebridge, perf, quota, registry, tasks, taskworker  # noqa: E402  (after the env defaults)
+from intello import custodian, gatebridge, perf, quota, registry, tasks, taskworker  # noqa: E402  (after the env defaults)
 from intello.routes import task_routes  # noqa: E402
 
 app = FastAPI(title="Intello task queue")
@@ -24,7 +24,9 @@ _store = tasks.TaskStore(_reg, _gate)
 _perf = perf.Perf(_reg)
 _store.perf = _perf
 gatebridge.install(_gate, _reg)
-task_routes.install(app, _store, _gate, taskworker.Worker(_store, _gate, _reg, perf=_perf), _reg, _perf)
+_worker = taskworker.Worker(_store, _gate, _reg, perf=_perf)
+_worker.custodian = custodian.Custodian(_reg, _gate, _store.canary, os.path.join(os.path.dirname(_gate.db_path), "models.auto.json"))
+task_routes.install(app, _store, _gate, _worker, _reg, _perf)
 
 
 @app.get("/health")

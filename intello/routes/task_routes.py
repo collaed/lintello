@@ -261,6 +261,24 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
     return {"count": len(out), "models": out}
 
 
+@router.get("/models/changes")
+async def model_changes():
+    """What the daily custodian found: models added on probation, dropped, no longer free, no longer listed."""
+    c = state["worker"].custodian
+    if not c:
+        raise TaskError(404, "not_found", "the custodian is not running")
+    return c.report()
+
+
+@router.post("/admin/custodian/run")
+async def run_custodian():
+    """Review the providers' model lists now instead of waiting for the daily run."""
+    c = state["worker"].custodian
+    if not c:
+        raise TaskError(404, "not_found", "the custodian is not running")
+    return await c.run()
+
+
 @router.get("/models/performance")
 async def performance(model: str = None, kind: str = None):
     """Learned behaviour per model: success and latency by input size, and the learned context ceiling.

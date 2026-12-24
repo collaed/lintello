@@ -21,6 +21,7 @@ TOKENS = 1200                # budget check before the call
 class Canary:
     def __init__(self, gate, every_s: float = EVERY_S):
         self.gate, self.every_s = gate, every_s
+        self.disabled: dict = {}           # model name -> reason; kept by the custodian, e.g. "no_longer_free"
         with gate._db() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS canaries (key TEXT PRIMARY KEY, ts REAL NOT NULL, ok INTEGER NOT NULL,
                 fails INTEGER NOT NULL, blocked INTEGER NOT NULL, detail TEXT)""")
@@ -38,12 +39,21 @@ class Canary:
 
     def blocked(self, cand) -> str | None:
         """Why the matcher must not use this candidate, or None. Nothing is blocked when canaries are off."""
+        if cand.model.name in self.disabled:
+            return self.disabled[cand.model.name]
         if self.every_s <= 0 or cand.model.kind != "llm":
             return None
         st = self._st.get(cand.key)
         if st and st["blocked"]:
             return "canary_failed"
         return "probation" if cand.model.probation and not (st and st["ok"]) else None
+
+    def rejected(self, keys: list) -> bool:
+        return bool(keys) and all(self._st.get(k, {}).get("blocked") for k in keys)
+
+    def _every(self, cand) -> float:
+        """Daily, but weekly on an account with a monthly budget, which daily checks of its models would eat into."""
+        return self.every_s * (7 if any(r.window_s >= 28 * 86400 for r in cand.account.rules) else 1)
 
     def state(self, cand) -> dict | None:
         st = self._st.get(cand.key)
@@ -56,10 +66,10 @@ class Canary:
             return []
         out = []
         for c in cands:
-            if c.model.kind != "llm" or c.model.paid:
+            if c.model.kind != "llm" or c.model.paid or c.model.name in self.disabled:
                 continue
             st = self._st.get(c.key)
-            wait = 0 if not st else self.every_s if st["ok"] else BLOCKED_RETRY_S if st["blocked"] else RETRY_S
+            wait = 0 if not st else self._every(c) if st["ok"] else BLOCKED_RETRY_S if st["blocked"] else RETRY_S
             if (not st or now - st["ts"] >= wait) and self.gate.check(
                     c, TOKENS, "normal" if self.blocked(c) else "idle", now).allowed:
                 out.append(c)

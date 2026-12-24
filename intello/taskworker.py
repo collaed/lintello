@@ -224,7 +224,7 @@ class Worker:
                                                     "output_tokens": res.output_tokens}, cand.model.name)
                 if out["format"] != "json":
                     break
-            self._attempt_failed(tid, "invalid_output", parsed)
+            self._attempt_failed(tid, "invalid_output", parsed, row=row, out=out, cand=cand)
         except llmcall.ProviderError as e:
             if e.headers:
                 self.gate.observe(cand, e.headers)

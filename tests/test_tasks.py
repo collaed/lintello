@@ -261,6 +261,21 @@ def test_context_overflow_rematches_to_larger_window_else_fails():
     assert v["attempts"] == 0 or v["error"]["retryable"] is False
 
 
+def test_an_empty_answer_moves_the_next_attempt_to_another_model():
+    seen = []
+
+    async def caller(cand, messages, max_tokens):
+        seen.append(cand.model.name)
+        return llmcall.CallResult("" if len(seen) == 1 else "A real answer.", 5, 0 if len(seen) == 1 else 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit()
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 100
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    assert v["status"] == "done" and len(seen) == 2 and seen[0] != seen[1]
+
+
 def test_json_retry_then_success_and_schema():
     seq = iter(["not json", '```json\n{"summary": "s"}\n```'])
 

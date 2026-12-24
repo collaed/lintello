@@ -99,23 +99,161 @@ class TaskStore:
                 url TEXT, body TEXT, event TEXT, tries INTEGER DEFAULT 0, due_at REAL, status TEXT DEFAULT 'pending',
                 last_status TEXT, delivery_id TEXT);
             CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries(status, due_at);
+            CREATE TABLE IF NOT EXISTS groups (
+                client_id TEXT NOT NULL, grp TEXT NOT NULL, model TEXT NOT NULL, pinned_at REAL,
+                PRIMARY KEY (client_id, grp));
+            CREATE TABLE IF NOT EXISTS rejections (
+                day TEXT NOT NULL, constraint_ TEXT NOT NULL, n INTEGER DEFAULT 0, PRIMARY KEY (day, constraint_));
             CREATE TABLE IF NOT EXISTS slot_stats (
                 candidate TEXT NOT NULL, day TEXT NOT NULL, used INTEGER DEFAULT 0, wasted_samples INTEGER DEFAULT 0,
                 PRIMARY KEY (candidate, day));
             """)
+            self._add_columns(c, "clients", {"policy": "TEXT"})
+            self._add_columns(c, "tasks", {
+                "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
+                "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL"})
+            self._pins = {(r["client_id"], r["grp"]): r["model"] for r in c.execute("SELECT * FROM groups")}
+
+    @staticmethod
+    def _add_columns(c, table, cols):
+        have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+        for name, decl in cols.items():
+            if name not in have:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     # ---- clients -------------------------------------------------------
     @staticmethod
     def _hash(key: str) -> str:
         return hashlib.sha256(key.encode()).hexdigest()
 
-    def create_client(self, name: str, weight: float = 1.0, daily_cap: int | None = None) -> dict:
+    def create_client(self, name: str, weight: float = 1.0, daily_cap: int | None = None,
+                      policy: dict | None = None) -> dict:
         cid, key, secret = "cl_" + uuid.uuid4().hex[:12], "ik_" + secrets.token_urlsafe(24), "whsec_" + secrets.token_urlsafe(24)
+        pol = self._parse_filters(policy, "policy")
         with self._db() as c:
-            c.execute("INSERT INTO clients VALUES (?,?,?,?,?,?,0,?)",
-                      (cid, name, self._hash(key), secret, weight, daily_cap, self.clock()))
+            c.execute("""INSERT INTO clients (client_id, name, key_hash, callback_secret, weight, daily_cap, disabled,
+                created_at, policy) VALUES (?,?,?,?,?,?,0,?,?)""",
+                      (cid, name, self._hash(key), secret, weight, daily_cap, self.clock(), json.dumps(pol)))
         return {"client_id": cid, "name": name, "api_key": key, "callback_secret": secret,
-                "weight": weight, "daily_cap": daily_cap}  # shown once; only the key hash is stored
+                "weight": weight, "daily_cap": daily_cap, "policy": pol}  # shown once; only the key hash is stored
+
+    def set_policy(self, client_id: str, policy: dict | None) -> dict | None:
+        """Per-client default for providers / exclude_providers / models / data. Tasks may narrow it, never widen it."""
+        pol = self._parse_filters(policy, "policy")
+        with self._db() as c:
+            n = c.execute("UPDATE clients SET policy=? WHERE client_id=?", (json.dumps(pol), client_id)).rowcount
+        return pol if n else None
+
+    def client_policy(self, client: dict) -> dict:
+        return self._parse_filters(json.loads(client["policy"]) if client.get("policy") else None, "policy")
+
+    # ---- provider / model / data filters (issue #4) --------------------
+    def _parse_filters(self, d, where: str) -> dict:
+        if d is None:
+            d = {}
+        if not isinstance(d, dict):
+            raise TaskError(422, "invalid_task", f"{where} must be an object")
+
+        def lst(key, known):
+            v = d.get(key)
+            if v is None:
+                return None
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise TaskError(422, "invalid_task", f"{where}.{key} must be a list of strings")
+            bad = [x for x in v if x not in known]
+            if bad:
+                raise TaskError(422, "invalid_task", f"{where}.{key}: unknown {bad}; known: {sorted(known)}")
+            return list(dict.fromkeys(v))
+        data = d.get("data")
+        if data not in (None, "any", "no_training"):
+            raise TaskError(422, "invalid_task", f"{where}.data must be 'any' or 'no_training'")
+        return {"providers": lst("providers", set(self.reg.providers)),
+                "exclude_providers": lst("exclude_providers", set(self.reg.providers)) or [],
+                "models": lst("models", set(self.reg.models)), "data": data}
+
+    @staticmethod
+    def _narrow(base: dict, task: dict) -> dict:
+        """Effective filters: a task may only narrow what the client policy allows."""
+        def inter(a, b):
+            return b if a is None else a if b is None else [x for x in a if x in b]
+        return {"providers": inter(base["providers"], task["providers"]),
+                "exclude_providers": sorted(set(base["exclude_providers"]) | set(task["exclude_providers"])),
+                "models": inter(base["models"], task["models"]),
+                "data": "no_training" if "no_training" in (base["data"], task["data"]) else "any"}
+
+    def _filters(self, r) -> dict:
+        return json.loads(r["filters"]) if r["filters"] else {}
+
+    def _reject(self, constraint: str):
+        day = time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
+        with self._db() as c:
+            c.execute("""INSERT INTO rejections (day, constraint_, n) VALUES (?,?,1)
+                ON CONFLICT(day, constraint_) DO UPDATE SET n=n+1""", (day, constraint))
+
+    def _pin(self, r) -> str | None:
+        return self._pins.get((r["client_id"], r["grp"])) if r["grp"] else None
+
+    def _pin_unavailable(self, pin: str, now: float) -> bool:
+        cands = [c for c in self.reg.candidates(self.env) if c.model.name == pin]
+        return not cands or all(self.gate.held_reason(c, now) in ("model_gone", "auth") for c in cands)
+
+    def _resolve_capable(self, client: dict, t: dict, cands: list):
+        """Capable candidates after capability and filters; raises the 422 that names the constraint that failed."""
+        capable = self.reg.capable(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
+                                   t["output"]["max_tokens"], cands=cands)
+        if not capable:
+            raise TaskError(422, "no_capable_model", "no configured model can ever satisfy this task",
+                            **self.reg.why_none(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"], cands))
+        f = t["filters"]
+        left = [c for c in capable if self.reg.filter_reason(f, c) is None]
+        if not left:
+            why = self.reg.filter_why(f, capable)
+            self._reject(why["failed_constraint"])
+            raise TaskError(422, "no_capable_model", "the provider/model/data filters leave no capable model",
+                            **why, filters=f, removed=self._removed_list(capable, f))
+        pin = self._pins.get((client["client_id"], t["group"])) if t["group"] else None
+        if t["affinity"] == "require" and pin and pin not in {c.model.name for c in left}:
+            self._reject("affinity")
+            raise TaskError(422, "no_capable_model", f"group is pinned to {pin}, which cannot serve this task",
+                            failed_constraint="affinity", reason="pinned_model_cannot_serve", closest_model=pin,
+                            detail=f"affinity: require with group pinned to {pin}")
+        return capable, left
+
+    def _removed_list(self, capable, f) -> list:
+        return [{"candidate": c.key, "provider": c.model.provider, "reason": self.reg.filter_reason(f, c)}
+                for c in capable if self.reg.filter_reason(f, c)]
+
+    # ---- groups (affinity) ---------------------------------------------
+    def pin_group(self, client_id: str, grp: str, model: str, force: bool = True) -> str:
+        if model not in self.reg.models:
+            raise TaskError(422, "invalid_task", f"unknown model {model!r}")
+        with self._db() as c:
+            self._set_pin(c, client_id, grp, model, force)
+        return self._pins[(client_id, grp)]
+
+    def _set_pin(self, c, client_id, grp, model, force=False):
+        if force or (client_id, grp) not in self._pins:
+            c.execute("""INSERT INTO groups (client_id, grp, model, pinned_at) VALUES (?,?,?,?)
+                ON CONFLICT(client_id, grp) DO UPDATE SET model=excluded.model, pinned_at=excluded.pinned_at""",
+                      (client_id, grp, model, self.clock()))
+            self._pins[(client_id, grp)] = model
+
+    def unpin_group(self, client_id: str, grp: str) -> bool:
+        with self._db() as c:
+            n = c.execute("DELETE FROM groups WHERE client_id=? AND grp=?", (client_id, grp)).rowcount
+        self._pins.pop((client_id, grp), None)
+        return bool(n)
+
+    def group_info(self, client_id: str, grp: str) -> dict:
+        with self._db() as c:
+            st = c.execute("SELECT status, COUNT(*) n FROM tasks WHERE client_id=? AND grp=? GROUP BY status",
+                           (client_id, grp)).fetchall()
+            used = c.execute("""SELECT model_used, COUNT(*) n FROM tasks WHERE client_id=? AND grp=? AND status='done'
+                GROUP BY model_used""", (client_id, grp)).fetchall()
+        pin = self._pins.get((client_id, grp))
+        return {"group": grp, "pinned_model": pin,
+                "pinned_model_available": None if not pin else not self._pin_unavailable(pin, self.clock()),
+                "tasks": {r["status"]: r["n"] for r in st}, "models_used": {r["model_used"]: r["n"] for r in used}}
 
     def rotate(self, client_id: str, what: str) -> dict | None:
         new = ("ik_" if what == "key" else "whsec_") + secrets.token_urlsafe(24)
@@ -131,7 +269,8 @@ class TaskStore:
         with self._db() as c:
             r = c.execute("SELECT * FROM clients WHERE client_id=?", (cid,)).fetchone()
             if not r:
-                c.execute("INSERT INTO clients VALUES (?,?,?,?,1,NULL,0,?)",
+                c.execute("""INSERT INTO clients (client_id, name, key_hash, callback_secret, weight, daily_cap, disabled,
+                    created_at) VALUES (?,?,?,?,1,NULL,0,?)""",
                           (cid, name, secrets.token_hex(32), "whsec_" + secrets.token_urlsafe(24), self.clock()))
                 r = c.execute("SELECT * FROM clients WHERE client_id=?", (cid,)).fetchone()
         return dict(r)
@@ -230,7 +369,33 @@ class TaskStore:
             raise TaskError(422, "invalid_task", "not_before/expires_at must be ISO-8601")
         if ex is not None and ex <= now:
             raise TaskError(422, "invalid_task", "expires_at is in the past")
+        grp, aff = body.get("group"), body.get("affinity")
+        if grp is not None and (not isinstance(grp, str) or not grp.strip() or len(grp) > 128):
+            raise TaskError(422, "invalid_task", "group must be a non-empty string of at most 128 characters")
+        if aff not in (None, "none", "prefer", "require"):
+            raise TaskError(422, "invalid_task", "affinity must be none, prefer or require")
+        aff = aff or "none"
+        if aff != "none" and not grp:
+            raise TaskError(422, "invalid_task", "affinity prefer/require needs a group")
+        try:
+            aw = float(body.get("affinity_wait_s", 1800))
+            mq = None if body.get("min_quality") is None else float(body["min_quality"])
+            temp = None if body.get("temperature") is None else float(body["temperature"])
+        except (TypeError, ValueError):
+            raise TaskError(422, "invalid_task", "affinity_wait_s, min_quality and temperature must be numbers")
+        if not 0 <= aw <= 7 * 86400:
+            raise TaskError(422, "invalid_task", "affinity_wait_s must be 0 to 604800")
+        if mq is not None and not 0 <= mq <= 1:
+            raise TaskError(422, "invalid_task", "min_quality must be between 0 and 1")
+        if temp is not None and not 0 <= temp <= 2:
+            raise TaskError(422, "invalid_task", "temperature must be between 0 and 2")
+        sysm = body.get("system")
+        if sysm is not None and (not isinstance(sysm, str) or len(sysm) > MAX_INPUT_CHARS):
+            raise TaskError(422, "invalid_task", "system must be a string")
         return {"kind": str(body.get("kind") or "task"), "key": body.get("key"), "prompt": body["prompt"],
+                "group": grp.strip() if grp else None, "affinity": "none" if http else aff, "affinity_wait_s": aw,
+                "min_quality": mq, "temperature": temp, "system": sysm or None,
+                "task_filters": self._parse_filters(body, "task"),
                 "input_text": text, "input_ref": ref, "needs": sorted(set(needs)), "min_tier": min_tier,
                 "context_tokens": int(ctx), "priority": priority, "mode": mode, "not_before": nb, "expires_at": ex,
                 "max_attempts": max(1, min(10, int(body.get("max_attempts", 3)))),
@@ -240,14 +405,20 @@ class TaskStore:
     def submit(self, client: dict, body: dict) -> tuple[int, dict]:
         now = self.clock()
         t = self._normalise(body, now)
-        capable = self.reg.capable(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
-                                   t["output"]["max_tokens"], cands=self.reg.candidates(self.env))
-        if not capable:
-            raise TaskError(422, "no_capable_model", "no configured model can ever satisfy this task",
-                            **self.reg.why_none(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
-                                                self.reg.candidates(self.env)))
-        h = hashlib.sha256(json.dumps({k: t[k] for k in ("prompt", "input_text", "input_ref", "needs", "min_tier",
-                                                          "output", "mode", "max_cost_usd")}, sort_keys=True).encode()).hexdigest()
+        t["filters"] = self._narrow(self.client_policy(client), t["task_filters"])
+        capable, left = self._resolve_capable(client, t, self.reg.candidates(self.env))
+        if t["affinity"] != "none" and (client["client_id"], t["group"]) not in self._pins and t["filters"]["models"]:
+            first = next((m for m in t["filters"]["models"] if m in {c.model.name for c in left}), None)
+            if first:           # a group may start on a chosen model: list order is the preference
+                with self._db() as pc:
+                    self._set_pin(pc, client["client_id"], t["group"], first)
+        hd = {k: t[k] for k in ("prompt", "input_text", "input_ref", "needs", "min_tier", "output", "mode", "max_cost_usd")}
+        for k, v in (("system", t["system"]), ("temperature", t["temperature"]), ("group", t["group"]),
+                     ("min_quality", t["min_quality"]), ("affinity", None if t["affinity"] == "none" else t["affinity"]),
+                     ("filters", None if t["filters"] == self._parse_filters(None, "") | {"data": "any"} else t["filters"])):
+            if v is not None:           # new fields join the hash only when used, so older keys keep their hash
+                hd[k] = v
+        h = hashlib.sha256(json.dumps(hd, sort_keys=True).encode()).hexdigest()
         with self._db() as c:
             if client.get("daily_cap"):
                 n = c.execute("SELECT COUNT(*) n FROM tasks WHERE client_id=? AND queued_at>?",
@@ -270,11 +441,15 @@ class TaskStore:
             tid = "tsk_" + uuid.uuid4().hex[:20]
             c.execute("""INSERT INTO tasks (task_id, client_id, kind, key, status, priority, mode, prompt, input_text,
                 input_ref, needs, min_tier, context_tokens, max_cost_usd, max_attempts, output, callback, metadata,
-                payload_hash, not_before, expires_at, queued_at) VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                payload_hash, not_before, expires_at, queued_at, filters, grp, affinity, affinity_wait_s, min_quality,
+                system, temperature)
+                VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (tid, client["client_id"], t["kind"], t["key"], t["priority"], t["mode"], t["prompt"],
                        t["input_text"], t["input_ref"], json.dumps(t["needs"]), t["min_tier"], t["context_tokens"],
                        t["max_cost_usd"], t["max_attempts"], json.dumps(t["output"]), json.dumps(t["callback"]),
-                       json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now))
+                       json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now,
+                       json.dumps(t["filters"]), t["group"], t["affinity"], t["affinity_wait_s"], t["min_quality"],
+                       t["system"], t["temperature"]))
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             self._event(c, row, now)
             return 202, self._view(row)
@@ -284,12 +459,9 @@ class TaskStore:
         could ever serve it, and which of those could take it right now."""
         now = self.clock()
         t = self._normalise(body, now)
+        t["filters"] = self._narrow(self.client_policy(client), t["task_filters"])
         cands = self.reg.candidates(self.env)
-        capable = self.reg.capable(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
-                                   t["output"]["max_tokens"], cands=cands)
-        if not capable:
-            raise TaskError(422, "no_capable_model", "no configured model can ever satisfy this task",
-                            **self.reg.why_none(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"], cands))
+        every, capable = self._resolve_capable(client, t, cands)
         mode = t["mode"] if t["mode"] != "idle" else "idle"
         rows, soonest = [], None
         for c in capable:
@@ -302,8 +474,11 @@ class TaskStore:
         eff = {k: t[k] for k in ("kind", "key", "needs", "min_tier", "context_tokens", "priority", "mode",
                                  "max_attempts", "max_cost_usd", "not_before", "expires_at")}
         eff["not_before"], eff["expires_at"] = iso(eff["not_before"]), iso(eff["expires_at"])
+        eff.update(group=t["group"], affinity=t["affinity"], min_quality=t["min_quality"], filters=t["filters"],
+                   temperature=t["temperature"], has_system=bool(t["system"]))
         return {"valid": True, "normalised": dict(eff, output=t["output"], callback=t["callback"]),
                 "capable_models": sorted({c.model.name for c in capable}), "candidates": rows,
+                "removed_by_filters": self._removed_list(every, t["filters"]),
                 "summary": (f"{len(free)} candidate(s) have a free slot now" if free else
                             f"no free slot yet; earliest {iso(soonest)}" if soonest else "no free slot and no known refill time")}
 
@@ -329,7 +504,9 @@ class TaskStore:
                 "queued_at": iso(r["queued_at"]), "started_at": iso(r["started_at"]),
                 "finished_at": iso(r["finished_at"]), "error": err, "metadata": j(r["metadata"]),
                 "priority": r["priority"], "mode": r["mode"], "not_before": iso(r["not_before"]),
-                "expires_at": iso(r["expires_at"]), "acked": bool(r["acked"])}
+                "expires_at": iso(r["expires_at"]), "acked": bool(r["acked"]),
+                "group": r["grp"], "affinity": r["affinity"] if r["grp"] else None,
+                "pinned_model": self._pin(r), "affinity_met": None if r["affinity_met"] is None else bool(r["affinity_met"])}
 
     def _event(self, conn, r, now, status=None):
         """Record a state change for the pull feed and queue a callback if subscribed."""
@@ -352,9 +529,9 @@ class TaskStore:
             r = c.execute("SELECT * FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
         return self._view(r) if r else None
 
-    def list(self, client_id, status=None, kind=None, since=None, limit=100) -> list:
+    def list(self, client_id, status=None, kind=None, since=None, limit=100, group=None) -> list:
         q, a = "SELECT * FROM tasks WHERE client_id=?", [client_id]
-        for col, v in (("status", status), ("kind", kind)):
+        for col, v in (("status", status), ("kind", kind), ("grp", group)):
             if v:
                 q += f" AND {col}=?"
                 a.append(v)
@@ -452,6 +629,11 @@ class TaskStore:
             if not cur.rowcount:
                 return None
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+            if r["grp"] and r["affinity"] in ("prefer", "require"):
+                self._set_pin(c, r["client_id"], r["grp"], cand.model.name)      # the first claim fixes the group's model
+                c.execute("UPDATE tasks SET affinity_met=? WHERE task_id=?",
+                          (int(self._pins[(r["client_id"], r["grp"])] == cand.model.name), task_id))
+                r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             self._event(c, r, now)
             day = time.strftime("%Y-%m-%d", time.gmtime(now))
             c.execute("""INSERT INTO slot_stats (candidate, day, used) VALUES (?,?,1)
@@ -537,14 +719,27 @@ class TaskStore:
         return False
 
     def static_ok(self, r, cand) -> bool:
-        """Capability, tier, context and cost rules (not current quota)."""
+        """Capability, tier, context, cost, filter and quality rules (not current quota)."""
+        return self.removed_reason(r, cand) is None
+
+    def removed_reason(self, r, cand) -> str | None:
+        """Why this task can never run on this candidate (None = it can). Used by the matcher, validate and explain."""
         m, out = cand.model, json.loads(r["output"])["max_tokens"]
         if cand.model.name in json.loads(r["excluded_models"]):
-            return False
+            return "excluded_for_task"
+        why = self.reg.filter_reason(self._filters(r), cand)
+        if why:
+            return why
+        if r["affinity"] == "require" and self._pin(r) not in (None, cand.model.name):
+            return "affinity_pin"
         if not self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],
                                 out, r["min_context"], cands=[cand]):
-            return False
-        return not self._beyond_ceiling(r, cand, out)
+            return "not_capable"
+        if r["min_quality"] is not None and self.perf:
+            q = self.perf.quality(cand.model.name, r["kind"])
+            if q and q["score"] < r["min_quality"]:
+                return "min_quality"
+        return "beyond_learned_ceiling" if self._beyond_ceiling(r, cand, out) else None
 
     def _beyond_ceiling(self, r, cand, out) -> bool:
         """Learned ceiling (perf.py) rules the model out, but only while another capable model remains;
@@ -587,9 +782,38 @@ class TaskStore:
         elig.sort(key=lambda r: (-round(self.effective_priority(r, now, recent)),
                                  0 if TIERS[cand.model.tier] == self.lowest_tier(r) else 1, r["queued_at"]))
         for r in elig:
-            if self.gate_allows(r, cand, now) and not self._outpaced(r, cand, now):
+            if (self.gate_allows(r, cand, now) and not self._prefer_waits(r, cand, now)
+                    and not self._outpaced(r, cand, now)):
                 return r
         return None
+
+    def _prefer_waits(self, r, cand, now) -> bool:
+        """affinity: prefer -> leave the task for the group's model, for at most affinity_wait_s since it was queued."""
+        if r["affinity"] != "prefer":
+            return False
+        pin = self._pin(r)
+        if not pin or pin == cand.model.name:
+            return False
+        wait = 1800 if r["affinity_wait_s"] is None else r["affinity_wait_s"]
+        if now - r["queued_at"] >= wait or self._pin_unavailable(pin, now):
+            return False
+        # only worth waiting for a pinned model that could actually serve this task
+        return any(c.model.name == pin and self.removed_reason(r, c) is None for c in self.reg.candidates(self.env))
+
+    def sweep_pinned(self, now=None) -> int:
+        """affinity: require -> a task whose pinned model is gone or parked fails with a distinct code."""
+        now = self.clock() if now is None else now
+        with self._db() as c:
+            rows = c.execute("SELECT * FROM tasks WHERE status='queued' AND affinity='require'").fetchall()
+        n = 0
+        for r in rows:
+            pin = self._pin(r)
+            if pin and self._pin_unavailable(pin, now):
+                self.fail(r["task_id"], "pinned_model_unavailable",
+                          f"group {r['grp']!r} is pinned to {pin}, which is disabled or parked; restart the group "
+                          f"with PUT /groups/{r['grp']} on another model", retryable=False)
+                n += 1
+        return n
 
     def _outpaced(self, r, cand, now) -> bool:
         """Interactive tasks only: step aside when this model is currently much slower than another model that
@@ -629,12 +853,32 @@ class TaskStore:
             by_tier[r["min_tier"]] = by_tier.get(r["min_tier"], 0) + 1
             for f in json.loads(r["needs"]):
                 by_feat[f] = by_feat.get(f, 0) + 1
+        removed = {}
+        for r in q:                    # how many candidate slots the policies and exclusions take away from queued work
+            for cand in self.reg.candidates(self.env):
+                why = self.removed_reason(r, cand)
+                if why and why != "not_capable":
+                    removed[why] = removed.get(why, 0) + 1
+        with self._db() as c:
+            rej = c.execute("SELECT day, constraint_, n FROM rejections WHERE day>=? ORDER BY day",
+                            (time.strftime("%Y-%m-%d", time.gmtime(now - 7 * 86400)),)).fetchall()
+            ser = c.execute("""SELECT day, candidate, used, wasted_samples FROM slot_stats WHERE day>=?
+                ORDER BY day""", (time.strftime("%Y-%m-%d", time.gmtime(now - 14 * 86400)),)).fetchall()
+        rejected, series = {}, {}
+        for x in rej:
+            rejected.setdefault(x["day"], {})[x["constraint_"]] = x["n"]
+        for x in ser:
+            series.setdefault(x["day"], {})[x["candidate"]] = {"used": x["used"], "wasted_samples": x["wasted_samples"]}
         return {"queue_depth": len(q), "by_kind": by_kind, "by_min_tier": by_tier, "by_needed_feature": by_feat,
+                "candidates_removed_for_queued_tasks": removed, "rejected_submits_by_day": rejected,
+                "capacity_by_day": series,
                 "oldest_waiting_s": round(now - min((r["queued_at"] for r in q), default=now)),
                 "last_24h": {r["status"]: r["n"] for r in done},
                 "slots_today": {r["candidate"]: {"used": r["used"], "wasted_samples": r["wasted_samples"]}
                                 for r in slots},
-                "note": "wasted_samples = minutes in which a model had idle capacity and no task was eligible"}
+                "note": "wasted_samples = minutes in which a model had idle capacity and no task was eligible; "
+                        "candidates_removed_for_queued_tasks counts (task, candidate) pairs removed by filters, "
+                        "exclusions, affinity or min_quality, so an operator can see a policy starving capacity"}
 
     def explain(self, client_id: str, task_id: str) -> dict:
         now = self.clock()
@@ -643,29 +887,39 @@ class TaskStore:
         if not r:
             raise TaskError(404, "not_found", "no such task")
         if r["status"] != "queued":
-            return {"task_id": task_id, "status": r["status"], "summary": f"task is {r['status']}", "candidates": []}
-        if (r["not_before"] or 0) > now:
-            return {"task_id": task_id, "status": "queued", "summary": f"not_before is {iso(r['not_before'])}",
-                    "candidates": []}
-        if r["retry_at"] > now:
-            return {"task_id": task_id, "status": "queued", "candidates": [],
-                    "summary": f"backing off after a failed attempt until {iso(r['retry_at'])}"}
-        cands, soonest, rows = [], None, []
+            return {"task_id": task_id, "status": r["status"], "summary": f"task is {r['status']}", "candidates": [],
+                    "removed": []}
+        soonest, rows, removed = None, [], []
         for cand in self.reg.candidates(self.env):
-            if not self.static_ok(r, cand):
+            why = self.removed_reason(r, cand)
+            if why:
+                if why != "not_capable":
+                    removed.append({"candidate": cand.key, "provider": cand.model.provider, "reason": why})
                 continue
             d = self.gate.check(cand, r["context_tokens"], self.gate_modes(r, cand, now)[0], now)
             rows.append({"candidate": cand.key, "tier": cand.model.tier, "can_run_now": d.allowed,
                          "reasons": d.reasons, "retry_at": iso(d.wait_until), "source": d.source})
             if d.wait_until and (soonest is None or d.wait_until < soonest):
                 soonest = d.wait_until
-        if any(x["can_run_now"] for x in rows):
-            summary = "a slot is free; the worker will pick it up on its next pass (or higher-priority tasks go first)"
+        out = {"task_id": task_id, "status": "queued", "candidates": rows, "removed": removed}
+        if (r["not_before"] or 0) > now:
+            out["summary"] = f"not_before is {iso(r['not_before'])}; these are the models it would use then"
+        elif r["retry_at"] > now:
+            out["summary"] = (f"backing off after a failed attempt until {iso(r['retry_at'])}; "
+                              "these are the candidates it would use next")
+        elif any(x["can_run_now"] for x in rows):
+            out["summary"] = "a slot is free; the worker will pick it up on its next pass (or higher-priority tasks go first)"
         elif soonest:
-            summary = f"no eligible model has a free slot until {iso(soonest)}"
+            out["summary"] = f"no eligible model has a free slot until {iso(soonest)}"
         else:
-            summary = "no eligible model has a free slot and none has a known refill time"
-        return {"task_id": task_id, "status": "queued", "summary": summary, "candidates": rows}
+            out["summary"] = "no eligible model has a free slot and none has a known refill time"
+        pin = self._pin(r)
+        if pin and r["affinity"] in ("prefer", "require"):
+            out["affinity"] = {"group": r["grp"], "mode": r["affinity"], "pinned_model": pin,
+                               "pinned_model_available": not self._pin_unavailable(pin, now),
+                               "prefer_wait_ends": iso(r["queued_at"] + (r["affinity_wait_s"] or 0))
+                               if r["affinity"] == "prefer" else None}
+        return out
 
     def purge(self):
         now = self.clock()

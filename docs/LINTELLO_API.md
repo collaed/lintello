@@ -114,6 +114,12 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `output` | `{format: text|json, schema?, max_tokens}`. With a schema Lintello validates and retries once with a stricter instruction |
 | `callback` | `{url, events}`; events from `queued running done failed expired cancelled`, default the four final ones |
 | `metadata` | opaque JSON returned unchanged everywhere |
+| `system`, `temperature` | optional system instruction (kept apart from the prompt, appended to Lintello's own) and sampling temperature 0–2. Both are part of the idempotency hash |
+| `providers`, `exclude_providers`, `models`, `data` | where the text may go (section 5a) |
+| `group`, `affinity`, `affinity_wait_s` | keep the tasks of one job on one model (section 5b) |
+| `min_quality` | 0–1; skips models whose recorded score for this `kind` is lower, once they have 5 scored runs (section 5b) |
+
+Resubmitting after an ack: an acked task keeps its `key`, so a client that wants the result again sends the same payload with `replace: true` (a `200` returns the stored result only if it is still within retention).
 
 `json` is available on every text model because Lintello enforces it itself (validate, retry once), not because every provider has a JSON mode.
 
@@ -131,6 +137,35 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 `status`: `queued`, `running`, `done`, `failed`, `expired`, `cancelled`. `result` is `{"text": …}`, `{"json": …}` or `{"http": …}`. On failure `error` is `{"code", "message", "retryable"}` with `code` one of `context_overflow`, `provider_error`, `invalid_output`, `expired`. Results over 64 KB are not inlined in feed/callback bodies: they carry `result_url` instead (fetch it with the same client header).
 
 **Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 5xx or network error: one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. Invalid JSON/schema: one immediate stricter retry, then an attempt. Service restart: running tasks go back to `queued`; nothing is lost.
+
+### 5a. Where the text may go: providers, models and data policy
+
+Applied after capability matching, so the error says whether *nothing is big enough* or *your policy is too strict*.
+
+| Field | Meaning |
+|---|---|
+| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`) |
+| `exclude_providers` | deny-list |
+| `models` | exact model names from `GET /models` (their order is also the start order for a group, 5b) |
+| `data` | `"any"` (default) or `"no_training"`: only providers declared `trains_on_inputs: false`. **Fails closed**: `unknown` is not admitted. |
+
+*Per-client default*: `PUT /api/v1/admin/clients/{client_id}/policy` with the same four fields (also accepted as `policy` on `POST /admin/clients`), shown by `GET /me`. A task may **narrow** it (intersection of allow-lists, union of deny-lists, `no_training` cannot be lifted) and never widen it. Unknown provider or model names are a `422`, so a typo cannot silently starve a task.
+
+*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq` declares `false`, `google` (unpaid quota) declares `true`, the others `unknown`, so `data: "no_training"` currently means Groq only. The operator should check these against the current terms and edit them.
+
+If the filters remove every capable model: `422 no_capable_model` with `failed_constraint` (`providers`, `models` or `data`), `reason` (`provider_not_allowed`, `model_not_allowed`, `data_policy`), `closest_model`, the effective `filters` and the `removed` list. `POST /tasks/validate` returns `removed_by_filters`, and `GET /tasks/{id}/explain` returns `removed` (with reasons such as `excluded_for_task`, `min_quality`, `affinity_pin`) next to `candidates`. `GET /tasks/stats` counts the removals for queued work (`candidates_removed_for_queued_tasks`) and rejected submits per day (`rejected_submits_by_day`). Upstream (HTTP) tasks are exempt: they name their upstream explicitly.
+
+### 5b. One job, one model: groups, affinity and `min_quality`
+
+Tasks that share a `(client, group)` can be kept on one model. `affinity`:
+
+* `none` (default): `group` is only a label (`GET /tasks?group=...`).
+* `prefer`: the first task of the group that is claimed **pins** the group to the model serving it. Later tasks wait up to `affinity_wait_s` (default 1800) for that model, then run on any capable model. A pinned model that is gone or parked is not waited for. The task reports `affinity_met: false` when it ran elsewhere.
+* `require`: only the pinned model may serve the task, however long it takes (bounded by `expires_at`). If the pinned model becomes unavailable (removed, no key, parked as `model_gone` or `auth`) the task fails with `error.code: "pinned_model_unavailable"`, and a `422` at submit says so if the pinned model cannot serve the task at all.
+
+A group can **start on a chosen model** without a first task: send `models: [...]` with `affinity` (the first listed model that can serve the task becomes the pin), or `PUT /groups/{group}` with `{"model": "name"}`. `GET /groups/{group}` shows the pin, whether it is available, task counts and `models_used`; `DELETE /groups/{group}` forgets the pin, so a client restarts a group deliberately.
+
+`min_quality` uses the ledger: per `(model, kind)` the mean of `POST /tasks/{id}/feedback` scores. A model with fewer than 5 scored runs for that kind is admitted, so it can learn. `GET /models/performance?kind=summary` returns `quality: {avg_score, samples, runs, enough_for_min_quality}` per model, so "0.9 from 40 runs" is distinguishable from "0.9 from 2".
 
 ## 6. Being told it is done
 
@@ -200,6 +235,8 @@ Result: `{"http": {"status": 200, "json": {…}}}` (or `"text"`). You cannot cho
 ## 9. Discovering what is available
 
 `GET /models?available=true&needs=vision&min_tier=medium&context_tokens=60000` returns each model with `declared_context`, `effective_context` (learned), `features`, `accounts` with live `quota`, `observed` statistics and `fits` (could it take that task now-ish). `kind` is `llm` or `http`. Filters are optional.
+
+Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute, `auth` = key rejected for an hour, `model_gone` = retired for a day) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
 
 ## 10. Errors
 

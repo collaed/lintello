@@ -34,7 +34,8 @@ SYSTEM = ("You are completing a background task for another application. Follow 
           "and output only the requested result, with no preamble.")
 
 
-def build_messages(prompt: str, input_text: str | None, output: dict, strict: bool = False) -> list:
+def build_messages(prompt: str, input_text: str | None, output: dict, strict: bool = False,
+                   system: str | None = None) -> list:
     user = prompt if not input_text else f"{prompt}\n\n---\n{input_text}"
     if output["format"] == "json":
         user += "\n\nReturn ONLY a single valid JSON value. No markdown fences, no commentary."
@@ -42,7 +43,8 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
             user += f"\nIt must validate against this JSON Schema:\n{json.dumps(output['schema'])}"
         if strict:
             user += "\nYour previous answer was not valid. Output raw JSON only, starting with { or [."
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM + (f"\n\n{system}" if system else "")},
+            {"role": "user", "content": user}]
 
 
 def parse_output(text: str, output: dict):
@@ -82,9 +84,10 @@ class Worker:
         self._probing = False
 
     # ---- provider call -------------------------------------------------
-    async def _default_caller(self, cand, messages, max_tokens):
+    async def _default_caller(self, cand, messages, max_tokens, temperature=None):
+        defaults = dict(cand.model.request_defaults, **({} if temperature is None else {"temperature": temperature}))
         return await llmcall.chat(self.reg.base_url(cand.model.provider, self.env), cand.account.api_key(self.env),
-                                  cand.model.model_id, messages, max_tokens, cand.model.request_defaults)
+                                  cand.model.model_id, messages, max_tokens, defaults)
 
     async def _default_fetch(self, url: str) -> str:
         netsafe.check_url(url, **self._resolve)
@@ -153,7 +156,9 @@ class Worker:
             est_in = max(1, row["context_tokens"] - out["max_tokens"])
             for strict in (False, True):
                 t0 = time.monotonic()
-                res = await self.caller(cand, build_messages(row["prompt"], text, out, strict), out["max_tokens"])
+                extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
+                res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]),
+                                        out["max_tokens"], **extra)
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers)
                 self.gate.succeeded(cand)
@@ -191,7 +196,10 @@ class Worker:
             elif e.kind == "model_gone":
                 # a retired model is not the task's fault: park it for a day, no attempt used, never pick it again
                 self.gate.hold(cand, now() + 86400, "model_gone")
-                if self._others_left(row, out, cand):
+                if row["affinity"] == "require" and s._pin(row) == cand.model.name:
+                    s.fail(tid, "pinned_model_unavailable", f"{cand.model.name} is gone; restart group "
+                           f"{row['grp']!r} on another model (PUT /groups/{row['grp']})", retryable=False)
+                elif self._others_left(row, out, cand):
                     s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
                 else:
                     s.fail(tid, "no_capable_model", f"{cand.model.name} is gone and no other model fits", retryable=False)
@@ -208,16 +216,15 @@ class Worker:
             self.perf.record(cand.model.name, input_tokens, outcome, latency, out_tokens, row["task_id"], row["kind"])
 
     def _others_left(self, row, out, cand) -> bool:
-        gone = set(json.loads(row["excluded_models"])) | {cand.model.name}
-        return any(c.model.name not in gone for c in self.reg.capable(
-            json.loads(row["needs"]), row["min_tier"], row["context_tokens"], row["max_cost_usd"], out["max_tokens"],
-            row["min_context"] or 0, cands=self.reg.candidates(self.env)))
+        """Another model that the matcher itself would accept for this task (filters, exclusions, quality...)."""
+        return any(c.model.name != cand.model.name and self.store.static_ok(row, c)
+                   for c in self.reg.candidates(self.env))
 
     def _attempt_failed(self, tid, code, message, row=None, out=None, cand=None):
         r = self.store.row(tid)
         if self.store.attempts_left(r):
             # prefer a different capable model for the next attempt, when there is one
-            other = cand is not None and self._others_left(row, out, cand)
+            other = cand is not None and row["affinity"] != "require" and self._others_left(row, out, cand)
             self.store.retry_later(tid, min(3600, 30 * 2 ** (r["attempts"] - 1)),
                                    exclude_model=cand.model.name if other else None)
         else:
@@ -228,6 +235,7 @@ class Worker:
         s = self.store
         now = s.clock()
         s.expire_due()
+        s.sweep_pinned(now)
         queued = s._queued(now)
         recent = s._recent_runs(now)
         cands = sorted(self.reg.candidates(self.env), key=lambda c: TIERS[c.model.tier])  # small models first

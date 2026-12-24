@@ -165,6 +165,14 @@ class Gate:
                              (cand.account.name, cand.model.name, now)).fetchall()
         return max((r["until"] for r in rows), default=None)
 
+    def held_reason(self, cand, now=None) -> str | None:
+        """Why the candidate is held (429, auth, model_gone, ...): the reason of the longest active hold."""
+        now = self.clock() if now is None else now
+        with self._db() as c:
+            r = c.execute("""SELECT reason FROM holds WHERE account=? AND model IN (?, '') AND until > ?
+                ORDER BY until DESC LIMIT 1""", (cand.account.name, cand.model.name, now)).fetchone()
+        return r["reason"] if r else None
+
     def recent_calls(self, cand, now=None) -> list:
         now = self.clock() if now is None else now
         return [r["ts"] for r in self._rows(cand.account.name, cand.model.name, now - 60)]
@@ -350,6 +358,7 @@ class Gate:
                 })
             out.append({"candidate": cand.key, "model": cand.model.name, "account": cand.account.name,
                         "tier": cand.model.tier, "held_until": self.held_until(cand, now),
+                        "held_reason": self.held_reason(cand, now),
                         "pacing": self.pacer.state(cand.key, now), "rules": rules})
         return out
 

@@ -12,22 +12,28 @@
  },
  "providers": {
   "groq": {
-   "base_url": "https://api.groq.com/openai/v1"
+   "base_url": "https://api.groq.com/openai/v1",
+   "data_policy": {"trains_on_inputs": false, "retention": "declared: API inputs are not used for training; verify against current terms"}
   },
   "google": {
-   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai"
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "data_policy": {"trains_on_inputs": true, "retention": "declared: content sent on the unpaid Gemini API quota may be used to improve Google products"}
   },
   "mistral": {
-   "base_url": "https://api.mistral.ai/v1"
+   "base_url": "https://api.mistral.ai/v1",
+   "data_policy": {"trains_on_inputs": "unknown"}
   },
   "cohere": {
-   "base_url": "https://api.cohere.ai/compatibility/v1"
+   "base_url": "https://api.cohere.ai/compatibility/v1",
+   "data_policy": {"trains_on_inputs": "unknown"}
   },
   "cloudflare": {
-   "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1"
+   "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+   "data_policy": {"trains_on_inputs": "unknown"}
   },
   "openrouter": {
-   "base_url": "https://openrouter.ai/api/v1"
+   "base_url": "https://openrouter.ai/api/v1",
+   "data_policy": {"trains_on_inputs": "unknown"}
   }
  },
  "accounts": {

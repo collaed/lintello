@@ -111,8 +111,35 @@ async def ack_bulk(request: Request):
 
 
 @router.get("/tasks")
-async def list_tasks(request: Request, status: str = None, kind: str = None, since: str = None, limit: int = 100):
-    return {"tasks": _store().list(_client(request)["client_id"], status, kind, since, limit)}
+async def list_tasks(request: Request, status: str = None, kind: str = None, since: str = None, limit: int = 100,
+                     group: str = None):
+    out = {"tasks": _store().list(_client(request)["client_id"], status, kind, since, limit, group)}
+    if group:
+        out["group"] = _store().group_info(_client(request)["client_id"], group)
+    return out
+
+
+@router.get("/groups/{group}")
+async def get_group(group: str, request: Request):
+    """The model a group is pinned to (affinity), whether it is available, and which models served its tasks."""
+    return _store().group_info(_client(request)["client_id"], group)
+
+
+@router.put("/groups/{group}")
+async def pin_group(group: str, request: Request):
+    """Start or restart a group on a chosen model: {"model": "name"}. Later tasks with affinity follow it."""
+    b = await _json(request)
+    if not isinstance(b.get("model"), str):
+        raise TaskError(422, "invalid_task", "model is required")
+    _store().pin_group(_client(request)["client_id"], group, b["model"])
+    return _store().group_info(_client(request)["client_id"], group)
+
+
+@router.delete("/groups/{group}")
+async def unpin_group(group: str, request: Request):
+    """Forget the pin; the next task of the group that runs pins whatever model serves it."""
+    _store().unpin_group(_client(request)["client_id"], group)
+    return _store().group_info(_client(request)["client_id"], group)
 
 
 @router.get("/tasks/{task_id}")
@@ -176,6 +203,8 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
             snap = next((x for x in snaps.get(m.name, []) if x["account"] == an), None)
             accts.append({"account": an, "has_key": bool(a.api_key(env)),
                           "held_until": snap["held_until"] if snap else None,
+                          "held_reason": snap["held_reason"] if snap else None,
+                          "max_concurrency": a.max_concurrency,
                           "pacing": snap["pacing"] if snap else None,
                           "quota": snap["rules"] if snap else None})
         has_key = any(a["has_key"] for a in accts)
@@ -198,14 +227,22 @@ async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 
 
 
 @router.get("/models/performance")
-async def performance(model: str = None):
-    """Learned behaviour per model: success and latency by input size, and the learned context ceiling."""
+async def performance(model: str = None, kind: str = None):
+    """Learned behaviour per model: success and latency by input size, and the learned context ceiling.
+    With kind=..., quality for that task kind: mean client score with the number of scored runs behind it."""
     perf, reg = state["perf"], state["registry"]
     names = [model] if model else list(reg.models)
     if model and model not in reg.models:
         raise TaskError(404, "not_found", "unknown model")
-    return {"models": [perf.report(n) if model else {k: v for k, v in perf.report(n).items() if k != "bands"}
-                       for n in names]}
+    rows = [perf.report(n) if model else {k: v for k, v in perf.report(n).items() if k != "bands"} for n in names]
+    if kind:
+        for r in rows:
+            bk = r["by_kind"].get(kind) or {}
+            r["quality"] = {"kind": kind, "avg_score": bk.get("avg_score"), "samples": bk.get("scored_runs", 0),
+                            "runs": bk.get("runs", 0), "success_rate": bk.get("success_rate"),
+                            "enough_for_min_quality": bk.get("scored_runs", 0) >= 5}
+        rows = [r for r in rows if r["quality"]["runs"]] or rows
+    return {"models": rows}
 
 
 @router.post("/tasks/{task_id}/feedback")
@@ -227,7 +264,8 @@ async def feedback(task_id: str, request: Request):
 async def me(request: Request):
     """The caller's identity and the secret used to sign its callbacks."""
     c = _client(request)
-    return {"client_id": c["client_id"], "name": c["name"], "callback_secret": c["callback_secret"]}
+    return {"client_id": c["client_id"], "name": c["name"], "callback_secret": c["callback_secret"],
+            "policy": _store().client_policy(c)}
 
 
 @router.post("/admin/clients")
@@ -235,7 +273,16 @@ async def create_client(request: Request):
     b = await _json(request)
     if not b.get("name"):
         raise TaskError(422, "invalid_task", "name is required")
-    return _store().create_client(b["name"], float(b.get("weight", 1.0)), b.get("daily_cap"))
+    return _store().create_client(b["name"], float(b.get("weight", 1.0)), b.get("daily_cap"), b.get("policy"))
+
+
+@router.put("/admin/clients/{client_id}/policy")
+async def set_policy(client_id: str, request: Request):
+    """Per-client default {providers, exclude_providers, models, data}; a task may narrow it, never widen it."""
+    out = _store().set_policy(client_id, await _json(request))
+    if out is None:
+        raise TaskError(404, "not_found", "no such client")
+    return {"client_id": client_id, "policy": out}
 
 
 @router.post("/admin/clients/{client_id}/rotate-{what}")

@@ -148,6 +148,40 @@ class Registry:
             pool = nxt
         return {"failed_constraint": None, "closest_model": None, "detail": ""}
 
+    def data_policy(self, provider: str) -> dict:
+        """Declared (not verified) data handling of a provider: {trains_on_inputs: true|false|"unknown", retention}."""
+        d = (self.providers.get(provider) or {}).get("data_policy") or {}
+        return {"trains_on_inputs": d.get("trains_on_inputs", "unknown"), "retention": d.get("retention")}
+
+    def filter_reason(self, f: dict, cand) -> str | None:
+        """Why the task filters {providers, exclude_providers, models, data} rule this candidate out, or None.
+        Upstream (HTTP) pseudo-models are exempt: such a task names its upstream explicitly."""
+        if not f or cand.model.kind != "llm":
+            return None
+        p = cand.model.provider
+        if f.get("providers") is not None and p not in f["providers"]:
+            return "provider_not_allowed"
+        if p in (f.get("exclude_providers") or ()):
+            return "provider_not_allowed"
+        if f.get("models") is not None and cand.model.name not in f["models"]:
+            return "model_not_allowed"
+        if f.get("data") == "no_training" and self.data_policy(p)["trains_on_inputs"] is not False:
+            return "data_policy"       # fail closed: 'unknown' is not admitted
+        return None
+
+    def filter_why(self, f: dict, capable: list) -> dict:
+        """When the filters leave nothing of `capable`: which filter removed the last candidate."""
+        const = {"provider_not_allowed": "providers", "model_not_allowed": "models", "data_policy": "data"}
+        pool = list(capable)
+        for reason in ("provider_not_allowed", "model_not_allowed", "data_policy"):
+            nxt = [c for c in pool if self.filter_reason(_only(f, reason), c) is None]
+            if not nxt:
+                closest = pool[0].model.name if pool else None
+                return {"failed_constraint": const[reason], "reason": reason, "closest_model": closest,
+                        "detail": _filter_detail(reason, f, closest)}
+            pool = nxt
+        return {"failed_constraint": None, "reason": None, "closest_model": None, "detail": ""}
+
     def cheapest_tier(self, cands: list) -> int:
         return min((TIERS[c.model.tier] for c in cands), default=0)
 
@@ -158,6 +192,25 @@ class _Env(dict):
 
     def __missing__(self, k):
         return self._env.get(k, "")
+
+
+def _only(f, reason):
+    """The filter set restricted to one reason, so filters can be peeled off in a fixed order."""
+    if reason == "provider_not_allowed":
+        return {"providers": f.get("providers"), "exclude_providers": f.get("exclude_providers")}
+    if reason == "model_not_allowed":
+        return {"models": f.get("models")}
+    return {"data": f.get("data")}
+
+
+def _filter_detail(reason, f, closest):
+    if reason == "provider_not_allowed":
+        return (f"providers allow-list {f.get('providers')} / deny-list {f.get('exclude_providers')} leave none "
+                f"of the capable models; closest excluded: {closest}")
+    if reason == "model_not_allowed":
+        return f"models {f.get('models')} are not capable of this task; closest excluded: {closest}"
+    return ("data: no_training admits only providers declared trains_on_inputs=false; the capable providers are "
+            f"declared true or unknown (closest excluded: {closest}). Use data: any to admit them")
 
 
 def _detail(name, need, min_tier, ctx, closest):

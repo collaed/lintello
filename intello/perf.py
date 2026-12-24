@@ -111,6 +111,14 @@ class Perf:
                     "avg_score": round(sum(v["scores"]) / len(v["scores"]), 2) if v["scores"] else None,
                     "scored_runs": len(v["scores"])} for k, v in out.items()}
 
+    def quality(self, model: str, kind: str, min_samples: int = 5) -> dict | None:
+        """Mean client score for one task kind with its sample count, or None below min_samples scored runs
+        (a model with no evidence is admitted, so the ledger can learn)."""
+        sc = [r["score"] for r in self._rows(model) if r["kind"] == kind and r["score"] is not None]
+        if len(sc) < min_samples:
+            return None
+        return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc)}
+
     def ceiling(self, model: str) -> int | None:
         """Largest input (tokens) the model has handled reliably, or None when there is no evidence."""
         hit = self._cache.get(model)

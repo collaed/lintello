@@ -8,12 +8,14 @@ Failure semantics (feature request section 7):
   restart                  running tasks go back to queued (TaskStore.requeue_running)
 """
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
 import os
 import re
 import time
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 import jsonschema
@@ -29,6 +31,9 @@ PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
 CANARY_TIMEOUT_S = 45
+HTTP_MAX_BYTES = 5_000_000
+# some public APIs ask for an identifying User-Agent; the operator may add a contact address, we never invent one
+USER_AGENT = os.environ.get("INTELLO_USER_AGENT", "Lintello/1.0 (self-hosted API queue)")
 INPUT_FETCH_MAX = 5_000_000
 
 SYSTEM = ("You are completing a background task for another application. Follow the instruction exactly "
@@ -50,6 +55,7 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
 
 def parse_output(text: str, output: dict):
     """(ok, result dict or error message)."""
+    text = re.sub(r"^\s*<(think|thought|thinking)>.*?</\1>\s*", "", text, flags=re.S)   # some models leak their reasoning
     if output["format"] == "text":
         return (True, {"text": text}) if text.strip() else (False, "empty answer")
     t = text.strip()
@@ -67,6 +73,10 @@ def parse_output(text: str, output: dict):
     return True, {"json": val}
 
 
+class TooLarge(Exception):
+    pass
+
+
 class Worker:
     def __init__(self, store, gate, registry, caller=None, transport=None, env=os.environ, fetch=None, perf=None,
                  resolver=None, http=None):
@@ -77,6 +87,7 @@ class Worker:
         self.transport = transport      # httpx transport for callbacks (tests)
         self.fetch = fetch or self._default_fetch
         self.http = http or self._default_http
+        self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
@@ -99,10 +110,40 @@ class Worker:
         return r.text
 
     # ---- one task ------------------------------------------------------
-    async def _default_http(self, method, url, params, body, headers):
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as c:
-            r = await c.request(method, url, params=params, json=body, headers=headers)
-        return r.status_code, dict(r.headers), r.text[:2_000_000]
+    async def _default_http(self, method, url, params, body, headers, form=None):
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, transport=self.http_transport) as c:
+            async with c.stream(method, url, params=params, json=body, data=form, headers=headers) as r:
+                buf = bytearray()
+                async for part in r.aiter_bytes():
+                    buf += part
+                    if len(buf) > HTTP_MAX_BYTES:
+                        raise TooLarge(f"answer over {HTTP_MAX_BYTES} bytes")
+                r._content = bytes(buf)
+                ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+                binary = bool(ctype) and not (ctype.startswith("text/") or ctype.endswith(("json", "xml", "javascript"))
+                                              or ctype == "application/x-www-form-urlencoded")
+                return r.status_code, {k.lower(): v for k, v in r.headers.items()}, bytes(buf) if binary else r.text
+
+    async def _fetch_upstream(self, up, spec, params, headers, secret_names):
+        """The call, following redirects only to the upstream's own host or the hosts its registry entry allows, and
+        without the credential when the host changes."""
+        url, method = up["base_url"].rstrip("/") + spec["path"], spec["method"]
+        home = urlsplit(url).hostname
+        extra = {"form": spec["form"]} if spec.get("form") is not None else {}
+        for _ in range(5):
+            status, h, data = await self.http(method, url, params, spec["body"], headers, **extra)
+            loc = h.get("location") or h.get("Location")
+            if status not in (301, 302, 303, 307, 308) or not loc or method != "GET":
+                break
+            nxt = urljoin(url, loc)
+            host = urlsplit(nxt).hostname or ""
+            if urlsplit(nxt).scheme not in ("http", "https") or not (
+                    host == home or any(host == d or host.endswith("." + d) for d in up.get("redirect_hosts", []))):
+                break                                # not an allowed target: the client gets the redirect as data
+            if host != home:
+                headers = {k: v for k, v in headers.items() if k not in secret_names}
+            url, params = nxt, None                  # the location carries its own query
+        return status, h, data
 
     async def run_http(self, row: dict, cand):
         """A task against an upstream API: throttled by the gate like a model call, answer returned as data."""
@@ -110,20 +151,25 @@ class Worker:
         tid, mode = row["task_id"], row["mode"]
         up = self.reg.upstreams[cand.model.model_id]
         spec = json.loads(row["input_text"])
-        params, headers = dict(spec["query"]), {"Accept": "application/json"}
+        params, headers = dict(spec["query"]), {"Accept": "application/json", "User-Agent": USER_AGENT,
+                                                **up.get("headers", {})}
+        secret_names = ()
         key, auth = cand.account.api_key(self.env), up.get("auth", {})
         if key:
             if auth.get("in") == "header":
                 headers[auth["name"]] = auth.get("prefix", "") + key
+                secret_names = (auth["name"],)
             else:
                 params[auth.get("name", "key")] = key
         try:
-            status, h, text = await self.http(spec["method"], up["base_url"].rstrip("/") + spec["path"], params,
-                                              spec["body"], headers)
+            status, h, text = await self._fetch_upstream(up, spec, params, headers, secret_names)
+        except TooLarge as e:
+            self.gate.record(cand, 1, mode)
+            return s.fail(tid, "response_too_large", str(e), retryable=False)
         except httpx.HTTPError as e:
             self.gate.failed(cand, None, "timeout")
             return self._attempt_failed(tid, "provider_error", type(e).__name__)
-        low = text[:400].lower()
+        low = text[:400].lower() if isinstance(text, str) else ""
         if status == 429 or (status == 403 and ("quota" in low or "ratelimit" in low or "rate limit" in low)):
             wait = parse_duration((h.get("retry-after") or h.get("Retry-After"))) or (60 if status == 429 else 3600)
             self.gate.failed(cand, wait, str(status))
@@ -134,10 +180,16 @@ class Worker:
             return self._attempt_failed(tid, "provider_error", f"upstream HTTP {status}")
         self.gate.record(cand, 1, mode, h)       # provider-counted, including 4xx answers
         self.gate.succeeded(cand)
-        try:
-            res = {"http": {"status": status, "json": json.loads(text)}}
-        except ValueError:
-            res = {"http": {"status": status, "text": text}}
+        if isinstance(text, bytes):
+            res = {"http": {"status": status, "content_type": h["content-type"].split(";")[0], "bytes": len(text),
+                            "base64": base64.b64encode(text).decode()}}
+        else:
+            try:
+                res = {"http": {"status": status, "json": json.loads(text)}}
+            except ValueError:
+                res = {"http": {"status": status, "text": text}}
+        if status == 200 and up.get("cache_ttl_s") and spec["method"] == "GET":
+            s.cache_http(row, res, up["cache_ttl_s"])
         s.complete(tid, res, {"input_tokens": 0, "output_tokens": 0}, cand.model.name)
 
     async def run_task(self, row: dict, cand):
@@ -252,7 +304,7 @@ class Worker:
                 if claimed:
                     queued = [q for q in queued if q["task_id"] != row["task_id"]]
                     self._spawn(claimed, cand)
-            elif self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
+            elif cand.model.kind == "llm" and self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
                 self._last_waste[cand.key] = now
                 s.note_wasted(cand, now)
 

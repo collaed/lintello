@@ -9,7 +9,7 @@ from test_tasks import Env, T0  # noqa: E402
 from test_policies import ENV3, REG3, cand  # noqa: E402
 from intello import canary, llmcall, tasks  # noqa: E402
 
-GOOD = '{"total": 42, "most": "blue"}'
+GOOD = '{"count": 42, "colour": "blue"}'
 
 
 def make(answers, reg=REG3):
@@ -44,7 +44,7 @@ def test_every_model_is_checked_once_a_day_with_synthetic_text_and_feeds_the_led
 
 
 def test_two_wrong_answers_block_a_model_one_does_not_and_a_pass_restores_it():
-    e = make({"small": '{"total": 41, "most": "blue"}'})
+    e = make({"small": '{"count": 41, "colour": "blue"}'})
     canaries(e)
     small = cand(e, "small")
     assert e.store.canary.blocked(small) is None                              # one odd answer is not proof

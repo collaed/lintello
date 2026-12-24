@@ -9,7 +9,7 @@ import asyncio
 import os
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from intello.registry import TIERS, Candidate
 from intello.tasks import TaskError, TaskStore, iso
@@ -148,6 +148,17 @@ async def get_task(task_id: str, request: Request):
     if not t:
         raise TaskError(404, "not_found", "no such task")
     return t
+
+
+@router.get("/tasks/{task_id}/content")
+async def get_content(task_id: str, request: Request):
+    """The raw bytes of a binary upstream answer (e.g. a cover image)."""
+    got = _store().content(_client(request)["client_id"], task_id)
+    if not got:
+        raise TaskError(404, "not_found", "no binary content for this task")
+    # third-party bytes: never let a browser run them on this origin
+    return Response(got[0], media_type=got[1], headers={"X-Content-Type-Options": "nosniff",
+                                                        "Content-Disposition": "attachment"})
 
 
 @router.get("/tasks/{task_id}/explain")

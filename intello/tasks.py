@@ -3,9 +3,11 @@
 Clients submit deadline-free work; the worker (taskworker.py) runs it on idle
 capacity chosen by `next_for`. All state is persistent: a restart loses nothing.
 """
+import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -106,6 +108,9 @@ class TaskStore:
                 PRIMARY KEY (client_id, grp));
             CREATE TABLE IF NOT EXISTS rejections (
                 day TEXT NOT NULL, constraint_ TEXT NOT NULL, n INTEGER DEFAULT 0, PRIMARY KEY (day, constraint_));
+            CREATE TABLE IF NOT EXISTS http_cache (
+                client_id TEXT NOT NULL, h TEXT NOT NULL, result TEXT NOT NULL, stored_at REAL, expires_at REAL,
+                PRIMARY KEY (client_id, h));
             CREATE TABLE IF NOT EXISTS slot_stats (
                 candidate TEXT NOT NULL, day TEXT NOT NULL, used INTEGER DEFAULT 0, wasted_samples INTEGER DEFAULT 0,
                 PRIMARY KEY (candidate, day));
@@ -147,7 +152,8 @@ class TaskStore:
         return pol if n else None
 
     def client_policy(self, client: dict) -> dict:
-        return self._parse_filters(json.loads(client["policy"]) if client.get("policy") else None, "policy")
+        # validated when it was set; a model that has since left the registry must not make every submit fail
+        return json.loads(client["policy"]) if client.get("policy") else self._parse_filters(None, "policy")
 
     # ---- provider / model / data filters (issue #4) --------------------
     def _parse_filters(self, d, where: str) -> dict:
@@ -299,15 +305,26 @@ class TaskStore:
             raise TaskError(422, "unknown_upstream", f"unknown upstream {name!r}", known=sorted(self.reg.upstreams))
         method, path = str(req.get("method", "GET")).upper(), str(req.get("path", ""))
         prefix = up.get("path_prefix", "/")
-        if method not in ("GET", "POST"):
-            raise TaskError(422, "invalid_task", "request.method must be GET or POST")
+        allowed = up.get("methods", ["GET"])
+        if method not in allowed:
+            raise TaskError(422, "invalid_task", f"request.method for {name} must be one of {allowed}")
         if (not path.startswith(prefix) or ".." in path or "@" in path or "//" in path
                 or "\\" in path or "?" in path or "#" in path):
             raise TaskError(422, "invalid_task", f"request.path must start with {prefix} (put parameters in request.query)")
         q = req.get("query") or {}
         if not isinstance(q, dict) or not all(isinstance(v, (str, int, float, bool)) for v in q.values()):
             raise TaskError(422, "invalid_task", "request.query must be an object of scalar values")
-        spec = {"method": method, "path": path, "query": q, "body": req.get("body")}
+        form, jbody = req.get("form"), req.get("body")
+        if form is not None and (method != "POST" or jbody is not None or not isinstance(form, dict)
+                                 or not all(isinstance(v, (str, int, float, bool)) for v in form.values())):
+            raise TaskError(422, "invalid_task", "request.form must be an object of scalar values, on a POST without body")
+        if up.get("graphql_read_only"):     # a shared token must not change anything on the account behind it
+            gq = jbody.get("query") if isinstance(jbody, dict) else None
+            if not isinstance(gq, str) or re.search(r"\b(mutation|subscription)\b", gq):
+                raise TaskError(422, "invalid_task", f"{name} takes GraphQL queries only: request.body.query without mutation")
+        spec = {"method": method, "path": path, "query": q, "body": jbody}
+        if form is not None:
+            spec["form"] = form
         text = json.dumps(spec)
         if len(text) > 65536:
             raise TaskError(413, "input_too_large", "request is over 64 KB")
@@ -455,7 +472,26 @@ class TaskStore:
                        t["system"], t["temperature"]))
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             self._event(c, row, now)
+            hit = c.execute("SELECT * FROM http_cache WHERE client_id=? AND h=? AND expires_at>?",
+                            (client["client_id"], self._cache_key(t["input_text"]), now)).fetchone() \
+                if body.get("upstream") and body.get("cache", True) else None
+            if hit:                      # same request by the same client within the upstream's TTL: no call, no quota
+                self._finish(c, row, "done", now, json.loads(hit["result"]),
+                             {"input_tokens": 0, "output_tokens": 0, "cached": True, "cached_at": iso(hit["stored_at"])},
+                             f"up:{body['upstream']}")
+                row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             return 202, self._view(row)
+
+    @staticmethod
+    def _cache_key(spec_text: str) -> str:
+        return hashlib.sha256(json.dumps(json.loads(spec_text), sort_keys=True).encode()).hexdigest()
+
+    def cache_http(self, row, result: dict, ttl_s: float):
+        """Remember an upstream answer for this client only: another client's input is not disclosed by a hit."""
+        now = self.clock()
+        with self._db() as c:
+            c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?)",
+                      (row["client_id"], self._cache_key(row["input_text"]), json.dumps(result), now, now + ttl_s))
 
     def validate(self, client: dict, body: dict) -> dict:
         """Dry run of submit: nothing is stored. Shows what the task would be normalised to, which models
@@ -503,6 +539,9 @@ class TaskStore:
     def _view(self, r, with_result=True) -> dict:
         j = lambda v: json.loads(v) if v else None
         result = j(r["result"]) if with_result else None
+        if result and "base64" in (result.get("http") or {}):      # bytes are fetched, never inlined in JSON
+            h = {k: v for k, v in result["http"].items() if k != "base64"}
+            result = {"http": dict(h, content_url=f"/api/v1/tasks/{r['task_id']}/content")}
         err = j(r["error"])
         return {"task_id": r["task_id"], "kind": r["kind"], "key": r["key"], "status": r["status"],
                 "result": result, "model_used": r["model_used"], "usage": j(r["usage"]), "attempts": r["attempts"],
@@ -533,6 +572,13 @@ class TaskStore:
         with self._db() as c:
             r = c.execute("SELECT * FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
         return self._view(r) if r else None
+
+    def content(self, client_id: str, task_id: str) -> tuple[bytes, str] | None:
+        """(bytes, content type) of a binary upstream answer."""
+        with self._db() as c:
+            r = c.execute("SELECT result FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
+        h = (json.loads(r["result"]) if r and r["result"] else {}).get("http") or {}
+        return (base64.b64decode(h["base64"]), h["content_type"]) if "base64" in h else None
 
     def list(self, client_id, status=None, kind=None, since=None, limit=100, group=None) -> list:
         q, a = "SELECT * FROM tasks WHERE client_id=?", [client_id]
@@ -684,10 +730,12 @@ class TaskStore:
             w = {r["client_id"]: r["weight"] or 1.0 for r in c.execute("SELECT client_id, weight FROM clients")}
         return {r["client_id"]: r["n"] / max(w.get(r["client_id"], 1.0), 0.01) for r in rows}
 
-    def _queued(self, now, limit=300) -> list:
+    def _queued(self, now, limit=100) -> list:
         with self._db() as c:
-            return c.execute("""SELECT * FROM tasks WHERE status='queued' AND COALESCE(not_before,0)<=? AND retry_at<=?
-                AND (expires_at IS NULL OR expires_at>?) ORDER BY priority DESC, queued_at LIMIT ?""",
+            # the window is per kind of need and mode: a large batch for one upstream must not hide other tasks
+            return c.execute("""SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY needs, min_tier, mode
+                    ORDER BY priority DESC, queued_at) rn FROM tasks WHERE status='queued' AND COALESCE(not_before,0)<=?
+                    AND retry_at<=? AND (expires_at IS NULL OR expires_at>?)) WHERE rn<=? ORDER BY priority DESC, queued_at""",
                              (now, now, now, limit)).fetchall()
 
     def effective_priority(self, r, now, recent) -> float:
@@ -940,5 +988,6 @@ class TaskStore:
         now = self.clock()
         with self._db() as c:
             c.execute("UPDATE tasks SET result=NULL WHERE finished_at<? AND result IS NOT NULL", (now - RETENTION_S,))
+            c.execute("DELETE FROM http_cache WHERE expires_at<?", (now,))
             c.execute("DELETE FROM events WHERE created_at<?", (now - RETENTION_S,))
             c.execute("DELETE FROM deliveries WHERE status!='pending' AND due_at<?", (now - RETENTION_S,))

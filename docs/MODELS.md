@@ -58,12 +58,14 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | gpt-oss-20b@groq | `openai/gpt-oss-20b` | medium | 131k | 65k | json, reasoning, text, tools | groq | 100 req/day rolling; 8000 tok/minute rolling |
 | qwen3.8-27b@groq | `qwen/qwen3.8-27b` | medium | 131k | 16k | json, reasoning, text, tools, vision | groq | 100 req/day rolling; 8000 tok/minute rolling |
 | gemini-3.1-flash-lite | `gemini-3.1-flash-lite` | lite | 1.0M | 65k | json, text, tools, vision | google-1, google-2 | 1000 req/day fixed (reset 00:00 America/Los_Angeles); 15 req/minute rolling; 250000 tok/minute rolling |
-| gemini-2.5-flash-lite | `gemini-2.5-flash-lite` | lite | 1.0M | 65k | json, text, tools, vision | google-1, google-2 | 1000 req/day fixed (reset 00:00 America/Los_Angeles); 15 req/minute rolling; 250000 tok/minute rolling |
 | gemini-3.5-flash | `gemini-3.5-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 250 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute rolling; 250000 tok/minute rolling |
 | gemini-2.5-flash | `gemini-2.5-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 250 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute rolling; 250000 tok/minute rolling |
+| gemini-3.5-flash-lite | `gemini-3.5-flash-lite` | lite | 1.0M | 65k | json, text, tools, vision | google-1, google-2 | on probation; assumed 100 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute; 250000 tok/minute |
+| gemini-3.6-flash | `gemini-3.6-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | on probation; assumed 100 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute; 250000 tok/minute |
+| gemini-3.7-flash | `gemini-3.7-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | on probation; assumed 100 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute; 250000 tok/minute |
+| gemini-3.8-flash | `gemini-3.8-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | on probation; assumed 100 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute; 250000 tok/minute |
 | gemma-4-31b-it@google | `gemma-4-31b-it` | medium | 262k | 32k | json, text, vision | google-1, google-2 | 250 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute rolling; 250000 tok/minute rolling |
 | gemini-3.1-pro | `gemini-3.1-pro-preview` | large | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 50 req/day fixed (reset 00:00 America/Los_Angeles); 5 req/minute rolling; 250000 tok/minute rolling |
-| gemini-2.5-pro | `gemini-2.5-pro` | large | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 50 req/day fixed (reset 00:00 America/Los_Angeles); 5 req/minute rolling; 250000 tok/minute rolling |
 | ministral-8b | `ministral-8b-latest` | lite | 262k | ? | json, text, tools, vision | mistral | account-level |
 | mistral-small | `mistral-small-latest` | medium | 262k | ? | json, reasoning, text, tools, vision | mistral | account-level |
 | codestral | `codestral-latest` | medium | 256k | ? | code, json, text, tools | mistral | account-level |

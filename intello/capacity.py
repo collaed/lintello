@@ -70,6 +70,7 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
 def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | None = None) -> dict:
     now = store.clock() if now is None else now
     cands = store.reg.candidates(store.env)
+    http = {c.account.name for c in cands if c.model.kind == "http"}
     cap, acct_cap, limit = {}, {}, {}
     for c in cands:
         mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now, store.canary and store.canary.blocked(c))
@@ -115,6 +116,8 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
         m["free"] += min(left[c.key], acct_left[a])
         m["limited_by"] = sorted(set(m["limited_by"]) | ({limit[c.key]} if limit[c.key] else set()))
         m["accounts"].append(a)
+        if a in http:
+            continue
         t = tier_acct.setdefault((c.model.tier, a), [0, 0, 0])
         t[0], t[1], t[2] = t[0] + cap[c.key], t[1] + committed[c.key], t[2] + left[c.key]
     by_tier = {t: {"calls": 0, "committed": 0, "free": 0} for t in TIERS}
@@ -122,10 +125,15 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
         by_tier[tier]["calls"] += min(n, acct_total[a])
         by_tier[tier]["committed"] += com
         by_tier[tier]["free"] += min(lf, acct_left[a])
-    tot = {"calls": sum(acct_total.values()), "committed": sum(committed.values()), "free": sum(acct_left.values())}
+    upstreams = {n[3:]: {k: by_model[n][k] for k in ("calls", "committed", "free", "limited_by")}
+                 for n in list(by_model) if n in http}
+    by_model = {n: m for n, m in by_model.items() if n not in http}
+    tot = {"calls": sum(n for a, n in acct_total.items() if a not in http),
+           "committed": sum(m["committed"] for m in by_model.values()),
+           "free": sum(n for a, n in acct_left.items() if a not in http)}
     return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc,
             "totals": {**tot, "queued_not_covered": uncovered, "queued_due_after_horizon": beyond},
-            "by_tier": by_tier, "by_model": by_model,
+            "by_tier": by_tier, "by_model": by_model, "by_upstream": upstreams,
             "notes": ["models of one account share its budget, so by_model and by_tier figures are each a maximum and "
                       "must not be added up; totals counts every account once",
                       "calls = what the limits allow in the horizon (the smallest of request and token limits); "

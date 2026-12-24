@@ -13,27 +13,41 @@
  "providers": {
   "groq": {
    "base_url": "https://api.groq.com/openai/v1",
-   "data_policy": {"trains_on_inputs": false, "retention": "declared: API inputs are not used for training; verify against current terms"}
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "declared: API inputs are not used for training; verify against current terms"
+   }
   },
   "google": {
    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-   "data_policy": {"trains_on_inputs": true, "retention": "declared: content sent on the unpaid Gemini API quota may be used to improve Google products"}
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "declared: content sent on the unpaid Gemini API quota may be used to improve Google products"
+   }
   },
   "mistral": {
    "base_url": "https://api.mistral.ai/v1",
-   "data_policy": {"trains_on_inputs": "unknown"}
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
   },
   "cohere": {
    "base_url": "https://api.cohere.ai/compatibility/v1",
-   "data_policy": {"trains_on_inputs": "unknown"}
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
   },
   "cloudflare": {
    "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
-   "data_policy": {"trains_on_inputs": "unknown"}
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
   },
   "openrouter": {
    "base_url": "https://openrouter.ai/api/v1",
-   "data_policy": {"trains_on_inputs": "unknown"}
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
   }
  },
  "accounts": {
@@ -303,49 +317,6 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
   },
-  "gemini-2.5-flash-lite": {
-   "provider": "google",
-   "model": "gemini-2.5-flash-lite",
-   "tier": "lite",
-   "accounts": [
-    "google-1",
-    "google-2"
-   ],
-   "context_window": 1048576,
-   "features": [
-    "text",
-    "tools",
-    "vision"
-   ],
-   "max_output_tokens": 65536,
-   "limits": [
-    {
-     "unit": "requests",
-     "amount": 1000,
-     "mode": "fixed",
-     "per": "day",
-     "reset": {
-      "at": "00:00",
-      "tz": "America/Los_Angeles"
-     }
-    },
-    {
-     "unit": "requests",
-     "amount": 15,
-     "mode": "rolling",
-     "per": "minute"
-    },
-    {
-     "unit": "tokens",
-     "amount": 250000,
-     "mode": "rolling",
-     "per": "minute"
-    }
-   ],
-   "limits_source": "declared",
-   "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
-  },
   "gemini-3.5-flash": {
    "provider": "google",
    "model": "gemini-3.5-flash",
@@ -479,50 +450,6 @@
   "gemini-3.1-pro": {
    "provider": "google",
    "model": "gemini-3.1-pro-preview",
-   "tier": "large",
-   "accounts": [
-    "google-1",
-    "google-2"
-   ],
-   "context_window": 1048576,
-   "features": [
-    "reasoning",
-    "text",
-    "tools",
-    "vision"
-   ],
-   "max_output_tokens": 65536,
-   "limits": [
-    {
-     "unit": "requests",
-     "amount": 50,
-     "mode": "fixed",
-     "per": "day",
-     "reset": {
-      "at": "00:00",
-      "tz": "America/Los_Angeles"
-     }
-    },
-    {
-     "unit": "requests",
-     "amount": 5,
-     "mode": "rolling",
-     "per": "minute"
-    },
-    {
-     "unit": "tokens",
-     "amount": 250000,
-     "mode": "rolling",
-     "per": "minute"
-    }
-   ],
-   "limits_source": "declared",
-   "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
-  },
-  "gemini-2.5-pro": {
-   "provider": "google",
-   "model": "gemini-2.5-pro",
    "tier": "large",
    "accounts": [
     "google-1",
@@ -772,9 +699,6 @@
     "tools",
     "vision"
    ],
-   "request_defaults": {
-    "reasoning_effort": "none"
-   },
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
   },
@@ -1000,6 +924,185 @@
    "max_output_tokens": 131072,
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
+  },
+  "gemini-3.5-flash-lite": {
+   "provider": "google",
+   "model": "gemini-3.5-flash-lite",
+   "tier": "lite",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.6-flash": {
+   "provider": "google",
+   "model": "gemini-3.6-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.7-flash": {
+   "provider": "google",
+   "model": "gemini-3.7-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.8-flash": {
+   "provider": "google",
+   "model": "gemini-3.8-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
   }
  },
  "upstreams": {
@@ -1035,7 +1138,156 @@
      "mode": "rolling"
     }
    ],
-   "note": "Needs a Books API key (BRAINYCAT_GOOGLE_BOOKS_API_KEY / GOOGLE_BOOKS_API_KEY) from a project with the Books API enabled; the keyless shared quota is exhausted (HTTP 429) and the Google AI keys do not have Books enabled."
+   "note": "Needs a Books API key (BRAINYCAT_GOOGLE_BOOKS_API_KEY / GOOGLE_BOOKS_API_KEY) from a project with the Books API enabled; the keyless shared quota is exhausted (HTTP 429) and the Google AI keys do not have Books enabled.",
+   "cache_ttl_s": 604800
+  },
+  "open-library": {
+   "base_url": "https://openlibrary.org",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "search, ISBN, works, authors"
+  },
+  "open-library-covers": {
+   "base_url": "https://covers.openlibrary.org",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "redirect_hosts": [
+    "archive.org"
+   ],
+   "headers": {
+    "Accept": "image/*"
+   },
+   "note": "cover images: binary, see content_url"
+  },
+  "loc-sru": {
+   "base_url": "http://lx2.loc.gov:210",
+   "path_prefix": "/LCDB",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "headers": {
+    "Accept": "application/xml"
+   },
+   "note": "Library of Congress SRU, XML"
+  },
+  "loc-id": {
+   "base_url": "https://id.loc.gov",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "Library of Congress identifiers; append .json to the path of a record"
+  },
+  "wikidata": {
+   "base_url": "https://query.wikidata.org",
+   "path_prefix": "/sparql",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1
+    }
+   ],
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "cache_ttl_s": 86400,
+   "headers": {
+    "Accept": "application/sparql-results+json"
+   },
+   "note": "SPARQL; long queries: POST with request.form.query"
+  },
+  "gutendex": {
+   "base_url": "https://gutendex.com",
+   "path_prefix": "/books",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "Project Gutenberg catalogue; slow, sometimes unreachable"
+  },
+  "itunes": {
+   "base_url": "https://itunes.apple.com",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 3
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "Search and lookup. Apple documents about 20 calls a minute"
+  },
+  "hardcover": {
+   "base_url": "https://api.hardcover.app",
+   "path_prefix": "/v1/graphql",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1
+    }
+   ],
+   "methods": [
+    "POST"
+   ],
+   "graphql_read_only": true,
+   "key_required": true,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Bearer ",
+    "env": [
+     "HARDCOVER_API_KEY"
+    ]
+   },
+   "note": "GraphQL, queries only; the key is sent as the authorization header"
   }
  }
 }

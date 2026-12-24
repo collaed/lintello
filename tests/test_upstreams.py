@@ -1,0 +1,171 @@
+"""Upstream APIs (issue #7): shapes, redirects, binary answers, per-client cache, pacing and fairness of batches."""
+import copy
+import os
+import sys
+
+import httpx
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from test_tasks import Env  # noqa: E402
+from test_policies import ENV3, REG3  # noqa: E402
+from intello import capacity, registry, tasks, taskworker  # noqa: E402
+
+
+def reg(**ups):
+    r = copy.deepcopy(REG3)
+    r["upstreams"] = {n.replace("_", "-"): {"base_url": "https://api.example.org", "path_prefix": "/", "max_concurrency": 1,
+                      "limits": [{"unit": "requests", "mode": "interval", "every_s": 2}], **u} for n, u in ups.items()}
+    return r
+
+
+def make(handler, **ups):
+    e = Env(env={**ENV3, "TOK": "s3cret"}, reg=reg(**ups))
+    e.seen = []
+
+    def h(request):
+        e.seen.append(request)
+        return handler(request)
+    e.worker.http_transport = httpx.MockTransport(h)
+    return e
+
+
+def ask(e, up="lib", client=None, key=None, cache=True, **req):
+    body = {"upstream": up, "request": {"path": "/x", **req}, "mode": "idle", "cache": cache}
+    if key:
+        body["key"] = key
+    return e.store.submit(client or e.client, body)[1]
+
+
+def result(e, t, client=None):
+    return e.store.get((client or e.client)["client_id"], t["task_id"])
+
+
+def test_redirects_stay_on_allowed_hosts_and_drop_the_credential():
+    def h(r):
+        if r.url.host == "api.example.org":
+            return httpx.Response(302, headers={"location": {"/ok": "https://files.cdn.org/a.json", "/bad": "http://10.0.0.1/a",
+                                                             "/fake": "https://evilcdn.org/a"}[r.url.path]})
+        return httpx.Response(200, json={"host": r.url.host})
+    e = make(h, lib={"redirect_hosts": ["cdn.org"], "auth": {"in": "header", "name": "X-Key", "env": ["TOK"]}})
+    good = ask(e, path="/ok")
+    e.run(e.cycle())
+    assert result(e, good)["result"]["http"]["json"] == {"host": "files.cdn.org"}
+    assert e.seen[0].headers["x-key"] == "s3cret" and "x-key" not in e.seen[1].headers
+    for p in ("/bad", "/fake"):
+        n = len(e.seen)
+        e.t[0] += 5
+        t = ask(e, path=p)
+        e.run(e.cycle())
+        assert result(e, t)["result"]["http"]["status"] == 302 and len(e.seen) == n + 1     # target never contacted
+
+
+def test_binary_answers_are_fetched_from_content_url_and_never_inlined():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    png = b"\x89PNG\r\n" + bytes(range(256))
+    e = make(lambda r: httpx.Response(200, content=png, headers={"content-type": "image/png"}), lib={})
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c, h = TestClient(app), {"X-Intello-Client": "tester"}
+    t = ask(e)
+    e.run(e.cycle())
+    r = result(e, t)["result"]["http"]
+    assert r["content_type"] == "image/png" and r["bytes"] == len(png) and "base64" not in r
+    assert "base64" not in str(e.store.events_since(e.client["client_id"]))
+    got = c.get(r["content_url"], headers=h)
+    assert got.content == png and got.headers["content-disposition"] == "attachment"
+    assert c.get(r["content_url"], headers={"X-Intello-Client": "someone-else"}).status_code == 404
+
+
+def test_xml_and_an_oversized_answer(monkeypatch):
+    e = make(lambda r: httpx.Response(200, text="<a>1</a>", headers={"content-type": "text/xml"}), lib={})
+    t = ask(e)
+    e.run(e.cycle())
+    assert result(e, t)["result"]["http"]["text"] == "<a>1</a>"
+    monkeypatch.setattr(taskworker, "HTTP_MAX_BYTES", 4)
+    e.t[0] += 5
+    t = ask(e, path="/y")
+    e.run(e.cycle())
+    assert result(e, t)["error"]["code"] == "response_too_large"
+
+
+def test_user_agent_headers_form_and_method_rules():
+    e = make(lambda r: httpx.Response(200, json={}), lib={"headers": {"Accept": "application/xml"}},
+             sparql={"methods": ["GET", "POST"]})
+    ask(e)
+    ask(e, "sparql", method="POST", form={"query": "SELECT 1"})
+    e.run(e.cycle())
+    get, post = sorted(e.seen, key=lambda r: r.method)
+    assert get.headers["user-agent"].startswith("Lintello/") and get.headers["accept"] == "application/xml"
+    assert post.content == b"query=SELECT+1" and post.headers["content-type"] == "application/x-www-form-urlencoded"
+    for bad in ({"method": "POST"}, {"method": "DELETE"}, {"form": {"a": 1}}):            # lib is GET only
+        with pytest.raises(tasks.TaskError):
+            ask(e, **bad)
+
+
+def test_a_shared_graphql_token_cannot_write():
+    e = make(lambda r: httpx.Response(200, json={}), gql={"methods": ["POST"], "graphql_read_only": True})
+    ask(e, "gql", method="POST", body={"query": "query { books { title } }"})
+    for q in ("mutation { x }", "query a { b } mutation c { d }", None):
+        with pytest.raises(tasks.TaskError):
+            ask(e, "gql", method="POST", body={"query": q})
+
+
+def test_cache_answers_the_same_client_without_a_call_and_never_another_one():
+    e = make(lambda r: httpx.Response(200, json={"n": len(e.seen)}), lib={"cache_ttl_s": 1000})
+    ask(e, query={"q": "a", "r": 1})
+    e.run(e.cycle())
+    again = ask(e, query={"r": 1, "q": "a"})                       # done at submit, whatever the parameter order
+    assert again["status"] == "done" and again["usage"]["cached"] and again["result"]["http"]["json"] == {"n": 1}
+    other = ask(e, client=e.store.ensure_client("other"), query={"q": "a", "r": 1})
+    assert other["status"] == "queued"
+    assert ask(e, query={"q": "a", "r": 1}, cache=False)["status"] == "queued"
+    e.t[0] += 1001
+    assert ask(e, query={"q": "a", "r": 1})["status"] == "queued"  # expired
+
+
+def test_errors_are_not_cached():
+    e = make(lambda r: httpx.Response(404, json={}), lib={"cache_ttl_s": 1000})
+    ask(e)
+    e.run(e.cycle())
+    assert ask(e)["status"] == "queued"
+
+
+def test_a_batch_of_500_is_one_paced_queue_and_does_not_hide_model_tasks():
+    e = make(lambda r: httpx.Response(200, json={}), lib={})
+    out = e.store.submit_batch(e.client, [{"upstream": "lib", "request": {"path": f"/isbn/{i}"}, "mode": "idle"}
+                                          for i in range(500)])
+    assert all(o["http_status"] == 202 for o in out)
+    e.t[0] += 1
+    _, llm = e.submit(mode="idle")                                 # younger than the whole batch, same priority
+    for _ in range(20):                                            # 10 seconds, two passes a second
+        e.run(e.cycle())
+        e.t[0] += 0.5
+    assert len(e.seen) == 4       # one queue, not 500 timers: 2 s interval / 0.8, background work leaves 20 % free
+    assert e.store.row(llm["task_id"])["status"] == "done"
+    f = capacity.forecast(e.store, e.gate, e.perf, 600, 1500, e.t[0])
+    assert f["by_upstream"]["lib"]["committed"] > 200 and f["totals"]["committed"] == 0
+    assert "up:lib" not in f["by_model"]
+
+
+def test_a_policy_naming_a_model_that_left_the_registry_does_not_break_the_client():
+    e = make(lambda r: httpx.Response(200, json={}), lib={})
+    e.store.set_policy(e.client["client_id"], {"models": ["small", "mid"]})
+    del e.reg.models["mid"]
+    st, _ = e.store.submit(e.store.ensure_client("tester"), {"prompt": "p"})
+    assert st == 202
+
+
+def test_leaked_reasoning_is_stripped_from_answers():
+    assert taskworker.parse_output('<thought>hmm {"a"}</thought>\n{"a": 1}', {"format": "json"}) == (True, {"json": {"a": 1}})
+    assert taskworker.parse_output("<think>x</think>Hello <b>you</b>", {"format": "text"}) == (True, {"text": "Hello <b>you</b>"})
+
+
+def test_the_shipped_registry_loads_and_every_upstream_is_well_formed():
+    r = registry.load()
+    for n, u in r.upstreams.items():
+        assert u["base_url"].startswith("http") and u["limits"], n
+        assert set(u.get("methods", ["GET"])) <= {"GET", "POST"}, n

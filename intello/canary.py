@@ -11,9 +11,9 @@ EVERY_S = float(os.environ.get("INTELLO_CANARY_HOURS", "24")) * 3600    # 0 = of
 FAILS_TO_BLOCK = 2           # one odd answer is not proof
 RETRY_S, BLOCKED_RETRY_S = 3600, 6 * 3600
 
-PROMPT = ('A box holds 17 red marbles and 25 blue marbles. Reply with a JSON object with two keys: "total" (the number '
-          'of marbles, an integer) and "most" (the colour of which there are more, a lower-case word).')
-EXPECTED = {"total": 42, "most": "blue"}
+PROMPT = ('Text: "The box on the shelf holds 42 blue marbles." Reply with a JSON object with two keys: "count" (the '
+          'number of marbles, an integer) and "colour" (their colour, a lower-case word).')
+EXPECTED = {"count": 42, "colour": "blue"}
 OUTPUT = {"format": "json", "schema": None, "max_tokens": 1024}   # room for models that think before answering
 TOKENS = 1200                # budget check before the call
 

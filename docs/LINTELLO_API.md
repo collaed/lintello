@@ -220,13 +220,32 @@ Delivery is at-least-once, 10 s timeout, retried after 30 s, 2 min, 10 min, 1 h,
 
 ## 7. Any API behind the same throttle (upstream tasks)
 
-Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL, allowed `path_prefix`, how the key is attached, quota rules). Currently declared: `google-books` (1000/day resetting at Pacific midnight, 100/min).
+Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL, allowed `path_prefix`, methods, headers, how the key is attached, quota rules, cache time). `GET /ping` lists those that are ready to use.
+
+| Upstream | `path` starts with | Paced at | Cache | Notes |
+|---|---|---|---|---|
+| `google-books` | `/books/v1/` | 1000/day, 100/min | 7 d | **needs a key** (`GOOGLE_BOOKS_API_KEY`, a project with the Books API enabled) |
+| `open-library` | `/` | 1.5 s | 7 d | search, ISBN, works, authors |
+| `open-library-covers` | `/` | 1.5 s | 7 d | binary; `?default=false` gives a 404 instead of a blank image |
+| `loc-sru` | `/LCDB` | 2 s | 7 d | XML |
+| `loc-id` | `/` | 2 s | 7 d | append `.json` to a record path |
+| `wikidata` | `/sparql` | 1 s | 1 d (GET) | long queries: `POST` with `request.form: {"query": "..."}` |
+| `gutendex` | `/books` | 1.5 s | 7 d | slow; its host is sometimes unreachable |
+| `itunes` | `/` | 3 s | 7 d | about 20 calls a minute |
+| `hardcover` | `/v1/graphql` | 1 s | none | **needs a key** (`HARDCOVER_API_KEY`); GraphQL queries only, a `mutation` is a `422` |
 
 ```json
-{"upstream": "google-books", "kind": "isbn-lookup", "key": "isbn:9780141036144", "mode": "idle",
- "request": {"method": "GET", "path": "/books/v1/volumes", "query": {"q": "isbn:9780141036144", "maxResults": 1}}}
+{"upstream": "open-library", "kind": "isbn-lookup", "key": "isbn:9780140328721", "mode": "idle",
+ "request": {"method": "GET", "path": "/isbn/9780140328721.json", "query": {}}}
 ```
-Result: `{"http": {"status": 200, "json": {…}}}` (or `"text"`). You cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`, `#`), and the API key is never returned. `429`, or a `403` mentioning quota, holds the upstream (no attempt used); `5xx` is an attempt; other `4xx` (e.g. `404`) is returned as the answer. `idle` spreads calls so the daily budget lasts all day; `normal` goes at once. **Google Books currently needs a key**: set `GOOGLE_BOOKS_API_KEY` on the service (a project with the Books API enabled). Without one, submitting returns `422 no_capable_model`; the shared keyless quota is exhausted and the existing Google AI keys do not have Books enabled.
+
+* **Request:** `method`, `path`, `query`, and for a `POST` either `body` (JSON) or `form` (form fields). You cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`, `#`), and the key is never returned. An upstream that needs a key it does not have answers `422 no_capable_model` at submit.
+* **Result:** `{"http": {"status": 200, "json": {...}}}`, or `"text"` for XML and plain text. A **binary** answer gives `{"content_type", "bytes", "content_url"}`; fetch the bytes from `content_url` (`GET /tasks/{id}/content`, same client). Over 5 MB the task fails with `response_too_large`.
+* **Redirects** are followed on the upstream's own host and on the hosts its entry allows (covers go to `archive.org`), without the credential when the host changes. Any other redirect is returned to you as the answer.
+* **Cache, per client:** a `200` on a `GET` is kept for the time above. The same request by the same client is then `done` in the submit response itself, with `usage.cached: true` and `cached_at`, no call and no quota. `"cache": false` on the task forces a fresh call. Another client's identical request is a separate call: a hit would disclose what the first one asked.
+* **Errors:** `429`, or a `403` mentioning quota, holds the whole upstream until `Retry-After` (no attempt used); `5xx` is an attempt; other `4xx` (e.g. `404`) is the answer.
+* **Pacing:** each upstream is one queue with its own slot, independent of the model accounts, so a batch of 500 lookups is one paced stream and delays no model call. `normal` and `idle` keep 20 % of the pace free for `interactive` (a 1.5 s interval runs at about 1.9 s). `GET /capacity` reports upstreams under `by_upstream`, outside the model totals.
+* **Identification:** calls carry `User-Agent: Lintello/1.0 (self-hosted API queue)`. The operator can set `INTELLO_USER_AGENT` to add a contact address, which Open Library and Wikimedia ask for from heavy users.
 
 ## 8. Feeding quality back
 

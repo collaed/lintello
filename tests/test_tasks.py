@@ -261,6 +261,37 @@ def test_context_overflow_rematches_to_larger_window_else_fails():
     assert v["attempts"] == 0 or v["error"]["retryable"] is False
 
 
+def test_an_empty_answer_moves_the_next_attempt_to_another_model():
+    seen = []
+
+    async def caller(cand, messages, max_tokens):
+        seen.append(cand.model.name)
+        return llmcall.CallResult("" if cand.model.name == seen[0] else "A real answer.", 5, 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit()
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 100
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    # the first model is asked once more with room to reason, then another one takes over
+    assert v["status"] == "done" and len(seen) == 3 and seen[0] == seen[1] != seen[2]
+
+
+def test_an_answer_that_stays_invalid_moves_the_next_attempt_to_another_model():
+    seen = []
+
+    async def caller(cand, messages, max_tokens):
+        seen.append(cand.model.name)
+        return llmcall.CallResult("not json" if cand.model.name == seen[0] else '{"a": 1}', 5, 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit(output={"format": "json"})
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 100
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    assert v["status"] == "done" and v["attempts"] == 2 and seen[0] == seen[1] != seen[2]
+
+
 def test_json_retry_then_success_and_schema():
     seq = iter(["not json", '```json\n{"summary": "s"}\n```'])
 

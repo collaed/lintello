@@ -1,0 +1,236 @@
+"""/api/v1 — background task queue, quota and model registry.
+
+Trust model: Intello serves the LAN and trusts requests by default. A client names itself with
+`X-Intello-Client: <name>` (auto-registered on first use). Set INTELLO_TASK_AUTH=key to require
+`Authorization: Bearer ik_...` keys issued by POST /api/v1/admin/clients; a key, when sent, is
+always checked.
+"""
+import asyncio
+import os
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from intello.registry import TIERS
+from intello.tasks import TaskError, TaskStore
+
+router = APIRouter(prefix="/api/v1")
+state: dict = {}
+AUTH_MODE = lambda: os.environ.get("INTELLO_TASK_AUTH", "trust")
+
+
+def _store() -> TaskStore:
+    return state["store"]
+
+
+def _client(request: Request) -> dict:
+    auth = request.headers.get("authorization", "")
+    if auth.startswith("Bearer ik_"):
+        c = _store().auth(auth[7:])
+        if not c:
+            raise TaskError(401, "unauthorized", "unknown or disabled client key")
+        return c
+    if AUTH_MODE() == "key":
+        raise TaskError(401, "unauthorized", "a client key is required (Authorization: Bearer ik_...)")
+    return _store().ensure_client(request.headers.get("x-intello-client", "default"))
+
+
+async def _json(request: Request):
+    try:
+        return await request.json()
+    except ValueError:
+        raise TaskError(400, "invalid_json", "request body is not valid JSON")
+
+
+@router.post("/tasks", status_code=202)
+async def submit(request: Request):
+    status, body = _store().submit(_client(request), await _json(request))
+    return JSONResponse(body, status_code=status)
+
+
+@router.post("/tasks/batch")
+async def submit_batch(request: Request):
+    items = (await _json(request)).get("tasks")
+    if not isinstance(items, list):
+        raise TaskError(422, "invalid_task", "body must be {\"tasks\": [...]}")
+    return {"results": _store().submit_batch(_client(request), items)}
+
+
+@router.get("/tasks/events")
+async def events(request: Request, since: str = "0", wait: float = 0, limit: int = 100):
+    """Pull feed. Pass back the returned cursor; long-polls up to `wait` seconds (max 30)."""
+    c = _client(request)
+    try:
+        cursor = int(since or 0)
+    except ValueError:
+        raise TaskError(422, "invalid_cursor", "since must be a cursor returned by this endpoint")
+    deadline = _store().clock() + min(max(wait, 0), 30)
+    while True:
+        out = _store().events_since(c["client_id"], cursor, limit)
+        if out["events"] or _store().clock() >= deadline:
+            return out
+        await asyncio.sleep(0.5)
+
+
+@router.get("/tasks/stats")
+async def stats(request: Request):
+    return _store().stats(_client(request)["client_id"])
+
+
+@router.post("/tasks/ack")
+async def ack_bulk(request: Request):
+    ids = (await _json(request)).get("task_ids")
+    if not isinstance(ids, list):
+        raise TaskError(422, "invalid_task", "body must be {\"task_ids\": [...]}")
+    return {"acked": _store().ack(_client(request)["client_id"], ids)}
+
+
+@router.get("/tasks")
+async def list_tasks(request: Request, status: str = None, kind: str = None, since: str = None, limit: int = 100):
+    return {"tasks": _store().list(_client(request)["client_id"], status, kind, since, limit)}
+
+
+@router.get("/tasks/{task_id}")
+async def get_task(task_id: str, request: Request):
+    t = _store().get(_client(request)["client_id"], task_id)
+    if not t:
+        raise TaskError(404, "not_found", "no such task")
+    return t
+
+
+@router.get("/tasks/{task_id}/explain")
+async def explain(task_id: str, request: Request):
+    return _store().explain(_client(request)["client_id"], task_id)
+
+
+@router.patch("/tasks/{task_id}")
+async def patch(task_id: str, request: Request):
+    return _store().patch(_client(request)["client_id"], task_id, await _json(request))
+
+
+@router.delete("/tasks/{task_id}")
+async def cancel(task_id: str, request: Request):
+    return _store().cancel(_client(request)["client_id"], task_id)
+
+
+@router.post("/tasks/{task_id}/ack")
+async def ack(task_id: str, request: Request):
+    if not _store().ack(_client(request)["client_id"], [task_id]):
+        raise TaskError(409, "not_final", "task not found or not finished")
+    return {"acked": 1}
+
+
+@router.get("/quota")
+async def quota():
+    return {"models": state["gate"].snapshot()}
+
+
+@router.get("/models")
+async def models(needs: str = "", min_tier: str = "lite", context_tokens: int = 0, available: bool = False):
+    """Every model with its declared and learned capabilities, live quota and key availability.
+
+    Filters (all optional): needs=vision,json  min_tier=medium  context_tokens=60000  available=true
+    `effective_context` is what the model has actually handled (perf ledger); `declared_context` is
+    the provider's number. `fits` says whether the model could take a task with those requirements."""
+    reg, gate, perf = state["registry"], state["gate"], state["perf"]
+    env = gate.env
+    if min_tier not in TIERS:
+        raise TaskError(422, "invalid_task", f"min_tier must be one of {sorted(TIERS, key=TIERS.get)}")
+    want = [n for n in needs.split(",") if n]
+    snaps = {}
+    for s_ in gate.snapshot():
+        snaps.setdefault(s_["model"], []).append(s_)
+    out = []
+    for m in reg.models.values():
+        rep = perf.report(m.name)
+        bands = rep["bands"]
+        n = sum(b["n"] for b in bands)
+        accts = []
+        for an in m.accounts:
+            a = reg.accounts[an]
+            snap = next((x for x in snaps.get(m.name, []) if x["account"] == an), None)
+            accts.append({"account": an, "has_key": bool(a.api_key(env)),
+                          "held_until": snap["held_until"] if snap else None,
+                          "quota": snap["rules"] if snap else None})
+        has_key = any(a["has_key"] for a in accts)
+        fits = (set(want) <= m.features and TIERS[m.tier] >= TIERS[min_tier]
+                and (context_tokens or 0) <= rep["effective_context"])
+        if available and not has_key:
+            continue
+        out.append({
+            "name": m.name, "provider": m.provider, "model_id": m.model_id, "tier": m.tier,
+            "features": sorted(m.features), "declared_context": m.context_window,
+            "effective_context": rep["effective_context"], "learned_ceiling": rep["learned_ceiling"],
+            "max_output_tokens": m.max_output_tokens, "paid": m.paid,
+            "cost_per_1k_input": m.cost_in, "cost_per_1k_output": m.cost_out,
+            "available": has_key, "accounts": accts,
+            "observed": {"runs": n, "confidence": rep["confidence"], "by_kind": rep["by_kind"],
+                         "success_rate": round(sum(b["success_rate"] * b["n"] for b in bands) / n, 3) if n else None,
+                         "latency_degrades_from": rep["latency_degrades_from"]},
+            "fits": fits and has_key})
+    return {"count": len(out), "models": out}
+
+
+@router.get("/models/performance")
+async def performance(model: str = None):
+    """Learned behaviour per model: success and latency by input size, and the learned context ceiling."""
+    perf, reg = state["perf"], state["registry"]
+    names = [model] if model else list(reg.models)
+    if model and model not in reg.models:
+        raise TaskError(404, "not_found", "unknown model")
+    return {"models": [perf.report(n) if model else {k: v for k, v in perf.report(n).items() if k != "bands"}
+                       for n in names]}
+
+
+@router.post("/tasks/{task_id}/feedback")
+async def feedback(task_id: str, request: Request):
+    """Optional quality signal, {"score": 0..1}; below 0.5 counts as a failure at that input size."""
+    c = _client(request)
+    if not _store().get(c["client_id"], task_id):
+        raise TaskError(404, "not_found", "no such task")
+    try:
+        score = float((await _json(request))["score"])
+        if not 0 <= score <= 1:
+            raise ValueError
+    except (KeyError, ValueError, TypeError):
+        raise TaskError(422, "invalid_task", "score must be a number between 0 and 1")
+    return {"runs_updated": state["perf"].feedback(task_id, score)}
+
+
+@router.get("/me")
+async def me(request: Request):
+    """The caller's identity and the secret used to sign its callbacks."""
+    c = _client(request)
+    return {"client_id": c["client_id"], "name": c["name"], "callback_secret": c["callback_secret"]}
+
+
+@router.post("/admin/clients")
+async def create_client(request: Request):
+    b = await _json(request)
+    if not b.get("name"):
+        raise TaskError(422, "invalid_task", "name is required")
+    return _store().create_client(b["name"], float(b.get("weight", 1.0)), b.get("daily_cap"))
+
+
+@router.post("/admin/clients/{client_id}/rotate-{what}")
+async def rotate(client_id: str, what: str):
+    if what not in ("key", "secret"):
+        raise TaskError(404, "not_found", "rotate-key or rotate-secret")
+    out = _store().rotate(client_id, what)
+    if not out:
+        raise TaskError(404, "not_found", "no such client")
+    return out
+
+
+def install(app, store, gate, worker, registry, perf, start_worker=True):
+    state.update(store=store, gate=gate, worker=worker, registry=registry, perf=perf)
+
+    @app.exception_handler(TaskError)
+    async def _task_error(_, exc: TaskError):
+        return JSONResponse(exc.body, status_code=exc.status)
+
+    app.include_router(router)
+    if start_worker:
+        @app.on_event("startup")
+        async def _start():
+            asyncio.create_task(worker.run_forever())

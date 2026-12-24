@@ -1,6 +1,7 @@
 """LLM execution backends."""
 import os
 from .models import LLMProvider, LLMResponse
+from . import gatebridge
 
 SYSTEM_DEFAULT = (
     "You are a brutally honest AI assistant. You never sugarcoat, hedge, or add "
@@ -17,7 +18,7 @@ def _msgs(prompt: str, system: str | None = None) -> list[dict]:
 
 async def _call_openai(provider: LLMProvider, prompt: str, max_tokens: int, system: str | None = None) -> LLMResponse:
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=provider.api_key)
+    client = AsyncOpenAI(api_key=provider.api_key, http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -59,7 +60,7 @@ async def _call_google(provider: LLMProvider, prompt: str, max_tokens: int, syst
 
 async def _call_groq(provider: LLMProvider, prompt: str, max_tokens: int, system: str | None = None) -> LLMResponse:
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.groq.com/openai/v1")
+    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.groq.com/openai/v1", http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -71,7 +72,7 @@ async def _call_groq(provider: LLMProvider, prompt: str, max_tokens: int, system
 
 async def _call_mistral(provider: LLMProvider, prompt: str, max_tokens: int, system: str | None = None) -> LLMResponse:
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.mistral.ai/v1")
+    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.mistral.ai/v1", http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -83,7 +84,7 @@ async def _call_mistral(provider: LLMProvider, prompt: str, max_tokens: int, sys
 
 async def _call_deepseek(provider: LLMProvider, prompt: str, max_tokens: int, system: str | None = None) -> LLMResponse:
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.deepseek.com")
+    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.deepseek.com", http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -96,7 +97,7 @@ async def _call_deepseek(provider: LLMProvider, prompt: str, max_tokens: int, sy
 
 async def _call_xai(provider: LLMProvider, prompt: str, max_tokens: int, system: str | None = None) -> LLMResponse:
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.x.ai/v1")
+    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://api.x.ai/v1", http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -116,6 +117,7 @@ async def _call_cohere(provider: LLMProvider, prompt: str, max_tokens: int, syst
                   "messages": [{"role": "system", "content": system or SYSTEM_DEFAULT},
                                {"role": "user", "content": prompt}]})
         data = resp.json()
+        gatebridge.observe_response(provider, resp.status_code, dict(resp.headers))
     c = data.get("message", {}).get("content", [{}])[0].get("text", "")
     u = data.get("usage", {}).get("tokens", {})
     inp = u.get("input_tokens", 0)
@@ -127,7 +129,8 @@ async def _call_openrouter(provider: LLMProvider, prompt: str, max_tokens: int, 
     from openai import AsyncOpenAI
     client = AsyncOpenAI(api_key=provider.api_key, base_url="https://openrouter.ai/api/v1",
                          default_headers={"HTTP-Referer": os.environ.get("INTELLO_URL", "https://github.com/collaed/intello"),
-                                          "X-Title": "AI Router"})
+                                          "X-Title": "AI Router"},
+                         http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -146,13 +149,14 @@ async def _call_cloudflare(provider: LLMProvider, prompt: str, max_tokens: int, 
             headers={"Authorization": f"Bearer {provider.api_key}"},
             json={"messages": _msgs(prompt, system), "max_tokens": max_tokens})
         data = resp.json()
+        gatebridge.observe_response(provider, resp.status_code, dict(resp.headers))
     c = data.get("result", {}).get("response", "")
     return LLMResponse(provider.name, provider.model_id, c, 0, 0, 0.0)
 
 
 async def _call_nanogpt(provider: LLMProvider, prompt: str, max_tokens: int, system: str | None = None) -> LLMResponse:
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://nano-gpt.com/api")
+    client = AsyncOpenAI(api_key=provider.api_key, base_url="https://nano-gpt.com/api", http_client=gatebridge.http_client(provider))
     resp = await client.chat.completions.create(
         model=provider.model_id, messages=_msgs(prompt, system), max_tokens=max_tokens,
     )
@@ -212,6 +216,7 @@ async def execute(provider: LLMProvider, prompt: str, max_tokens: int = 4096,
             timeout=timeout
         )
         ratelimit.record_usage(provider.model_id)
+        gatebridge.record_success(provider, result.input_tokens + result.output_tokens)
         return result
     except asyncio.TimeoutError:
         return LLMResponse(provider.name, provider.model_id,

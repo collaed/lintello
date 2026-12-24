@@ -1,0 +1,600 @@
+"""Background task queue — storage, validation and matching (SQLite).
+
+Clients submit deadline-free work; the worker (taskworker.py) runs it on idle
+capacity chosen by `next_for`. All state is persistent: a restart loses nothing.
+"""
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from . import netsafe
+from .registry import TIERS
+
+DB_PATH = os.environ.get("TASKS_DB", "/data/tasks.db")
+MAX_INPUT_CHARS = int(os.environ.get("INTELLO_TASK_MAX_INPUT", "200000"))
+RESULT_INLINE_MAX = int(os.environ.get("INTELLO_RESULT_INLINE_MAX", "65536"))
+RETENTION_S = float(os.environ.get("INTELLO_RESULT_RETENTION_DAYS", "14")) * 86400
+FINAL = ("done", "failed", "expired", "cancelled")
+EVENT_NAMES = ("queued", "running", "done", "failed", "expired", "cancelled")
+BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
+PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
+STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
+
+
+def iso(ts):
+    return None if ts is None else datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ts(v):
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+
+
+def estimate_tokens(text: str) -> int:
+    return max(1, len(text) // 3)  # conservative: ~3 chars per token
+
+
+class TaskError(Exception):
+    def __init__(self, status: int, code: str, message: str, **extra):
+        super().__init__(message)
+        self.status, self.body = status, {"error": {"code": code, "message": message, **extra}}
+
+
+class TaskStore:
+    def __init__(self, registry, gate, db_path=None, clock=time.time, env=os.environ, resolver=None):
+        self.reg, self.gate, self.clock, self.env = registry, gate, clock, env
+        self.db_path = db_path or DB_PATH
+        self._resolver = resolver  # test hook for netsafe
+        self.perf = None           # optional Perf: learned per-model context ceilings
+        self._guarantee: dict = {}  # candidate key -> last starvation-guard use
+        self._init()
+
+    # ---- storage -------------------------------------------------------
+    @contextmanager
+    def _db(self):
+        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _init(self):
+        with self._db() as c:
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS clients (
+                client_id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+                callback_secret TEXT NOT NULL, weight REAL DEFAULT 1, daily_cap INTEGER,
+                disabled INTEGER DEFAULT 0, created_at REAL);
+            CREATE TABLE IF NOT EXISTS tasks (
+                task_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, kind TEXT NOT NULL, key TEXT,
+                status TEXT NOT NULL, priority INTEGER, mode TEXT, prompt TEXT, input_text TEXT, input_ref TEXT,
+                needs TEXT, min_tier TEXT, context_tokens INTEGER, max_cost_usd REAL, max_attempts INTEGER,
+                output TEXT, callback TEXT, metadata TEXT, payload_hash TEXT,
+                not_before REAL, expires_at REAL, retry_at REAL DEFAULT 0, attempts INTEGER DEFAULT 0,
+                min_context INTEGER DEFAULT 0, excluded_models TEXT DEFAULT '[]',
+                queued_at REAL, started_at REAL, finished_at REAL, model_used TEXT,
+                result TEXT, usage TEXT, error TEXT, acked INTEGER DEFAULT 0);
+            CREATE UNIQUE INDEX IF NOT EXISTS tasks_idem ON tasks(client_id, kind, key) WHERE key IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, priority);
+            CREATE TABLE IF NOT EXISTS events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, task_id TEXT NOT NULL,
+                type TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS events_client ON events(client_id, seq);
+            CREATE TABLE IF NOT EXISTS deliveries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT, task_id TEXT, event_seq INTEGER,
+                url TEXT, body TEXT, event TEXT, tries INTEGER DEFAULT 0, due_at REAL, status TEXT DEFAULT 'pending',
+                last_status TEXT, delivery_id TEXT);
+            CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries(status, due_at);
+            CREATE TABLE IF NOT EXISTS slot_stats (
+                candidate TEXT NOT NULL, day TEXT NOT NULL, used INTEGER DEFAULT 0, wasted_samples INTEGER DEFAULT 0,
+                PRIMARY KEY (candidate, day));
+            """)
+
+    # ---- clients -------------------------------------------------------
+    @staticmethod
+    def _hash(key: str) -> str:
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def create_client(self, name: str, weight: float = 1.0, daily_cap: int | None = None) -> dict:
+        cid, key, secret = "cl_" + uuid.uuid4().hex[:12], "ik_" + secrets.token_urlsafe(24), "whsec_" + secrets.token_urlsafe(24)
+        with self._db() as c:
+            c.execute("INSERT INTO clients VALUES (?,?,?,?,?,?,0,?)",
+                      (cid, name, self._hash(key), secret, weight, daily_cap, self.clock()))
+        return {"client_id": cid, "name": name, "api_key": key, "callback_secret": secret,
+                "weight": weight, "daily_cap": daily_cap}  # shown once; only the key hash is stored
+
+    def rotate(self, client_id: str, what: str) -> dict | None:
+        new = ("ik_" if what == "key" else "whsec_") + secrets.token_urlsafe(24)
+        with self._db() as c:
+            cur = c.execute(f"UPDATE clients SET {'key_hash' if what == 'key' else 'callback_secret'}=? WHERE client_id=?",
+                            (self._hash(new) if what == "key" else new, client_id))
+        return {"client_id": client_id, "api_key" if what == "key" else "callback_secret": new} if cur.rowcount else None
+
+    def ensure_client(self, name: str) -> dict:
+        """Trust mode: identify a client by name and register it on first use (no key)."""
+        name = "".join(ch for ch in (name or "default") if ch.isalnum() or ch in "-_.")[:64] or "default"
+        cid = "cl_" + name
+        with self._db() as c:
+            r = c.execute("SELECT * FROM clients WHERE client_id=?", (cid,)).fetchone()
+            if not r:
+                c.execute("INSERT INTO clients VALUES (?,?,?,?,1,NULL,0,?)",
+                          (cid, name, secrets.token_hex(32), "whsec_" + secrets.token_urlsafe(24), self.clock()))
+                r = c.execute("SELECT * FROM clients WHERE client_id=?", (cid,)).fetchone()
+        return dict(r)
+
+    def auth(self, key: str) -> dict | None:
+        if not key:
+            return None
+        with self._db() as c:
+            r = c.execute("SELECT * FROM clients WHERE key_hash=? AND disabled=0", (self._hash(key),)).fetchone()
+        return dict(r) if r else None
+
+    def client_secret(self, client_id: str) -> str:
+        with self._db() as c:
+            r = c.execute("SELECT callback_secret FROM clients WHERE client_id=?", (client_id,)).fetchone()
+        return r["callback_secret"] if r else ""
+
+    # ---- submit --------------------------------------------------------
+    def _normalise(self, body: dict, now: float) -> dict:
+        if not isinstance(body, dict) or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
+            raise TaskError(422, "invalid_task", "prompt is required")
+        inp = body.get("input") or {}
+        text, ref = inp.get("text"), inp.get("ref")
+        if text is not None and not isinstance(text, str):
+            raise TaskError(422, "invalid_task", "input.text must be a string")
+        if text and len(text) > MAX_INPUT_CHARS:
+            raise TaskError(413, "input_too_large", f"inline input over {MAX_INPUT_CHARS} chars; use input.ref")
+        if ref:
+            try:
+                netsafe.check_url(ref, **({"resolve": self._resolver} if self._resolver else {}))
+            except netsafe.UnsafeURL as e:
+                raise TaskError(422, "input_ref_unsafe", str(e))
+        needs = body.get("needs") or ["text"]
+        if not isinstance(needs, list) or not all(isinstance(n, str) for n in needs):
+            raise TaskError(422, "invalid_task", "needs must be a list of strings")
+        min_tier = body.get("min_tier", "lite")
+        if min_tier not in TIERS:
+            raise TaskError(422, "invalid_task", f"min_tier must be one of {sorted(TIERS, key=TIERS.get)}")
+        mode = body.get("mode", "idle")
+        if mode not in ("interactive", "normal", "idle"):
+            raise TaskError(422, "invalid_task", "mode must be interactive, normal or idle")
+        priority = int(body.get("priority", 50))
+        if not 0 <= priority <= 100:
+            raise TaskError(422, "invalid_task", "priority must be 0-100")
+        out = body.get("output") or {"format": "text"}
+        if out.get("format", "text") not in ("text", "json"):
+            raise TaskError(422, "invalid_task", "output.format must be text or json")
+        out = {"format": out.get("format", "text"), "schema": out.get("schema"),
+               "max_tokens": int(out.get("max_tokens", 1024))}
+        if out["format"] == "json" and "json" not in needs:
+            needs = needs + ["json"]
+        if "text" not in needs:
+            needs = ["text"] + needs
+        ctx = body.get("context_tokens") or (estimate_tokens(body["prompt"] + (text or "")) + out["max_tokens"])
+        cb = body.get("callback")
+        if cb:
+            try:
+                netsafe.check_url(cb.get("url", ""), **({"resolve": self._resolver} if self._resolver else {}))
+            except netsafe.UnsafeURL as e:
+                raise TaskError(422, "callback_url_unsafe", str(e))
+            ev = cb.get("events") or ["done", "failed", "expired", "cancelled"]
+            if not set(ev) <= set(EVENT_NAMES):
+                raise TaskError(422, "invalid_task", f"callback.events must be within {EVENT_NAMES}")
+            cb = {"url": cb["url"], "events": ev}
+        try:
+            nb, ex = parse_ts(body.get("not_before")), parse_ts(body.get("expires_at"))
+        except ValueError:
+            raise TaskError(422, "invalid_task", "not_before/expires_at must be ISO-8601")
+        if ex is not None and ex <= now:
+            raise TaskError(422, "invalid_task", "expires_at is in the past")
+        return {"kind": str(body.get("kind") or "task"), "key": body.get("key"), "prompt": body["prompt"],
+                "input_text": text, "input_ref": ref, "needs": sorted(set(needs)), "min_tier": min_tier,
+                "context_tokens": int(ctx), "priority": priority, "mode": mode, "not_before": nb, "expires_at": ex,
+                "max_attempts": max(1, min(10, int(body.get("max_attempts", 3)))),
+                "max_cost_usd": float(body.get("max_cost_usd", 0)), "output": out, "callback": cb,
+                "metadata": body.get("metadata")}
+
+    def submit(self, client: dict, body: dict) -> tuple[int, dict]:
+        now = self.clock()
+        t = self._normalise(body, now)
+        capable = self.reg.capable(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
+                                   t["output"]["max_tokens"], cands=self.reg.candidates(self.env))
+        if not capable:
+            raise TaskError(422, "no_capable_model", "no configured model can ever satisfy this task",
+                            **self.reg.why_none(t["needs"], t["min_tier"], t["context_tokens"], t["max_cost_usd"],
+                                                self.reg.candidates(self.env)))
+        h = hashlib.sha256(json.dumps({k: t[k] for k in ("prompt", "input_text", "input_ref", "needs", "min_tier",
+                                                          "output", "mode", "max_cost_usd")}, sort_keys=True).encode()).hexdigest()
+        with self._db() as c:
+            if client.get("daily_cap"):
+                n = c.execute("SELECT COUNT(*) n FROM tasks WHERE client_id=? AND queued_at>?",
+                              (client["client_id"], now - 86400)).fetchone()["n"]
+                if n >= client["daily_cap"]:
+                    raise TaskError(429, "client_cap", f"daily cap of {client['daily_cap']} tasks reached")
+            old = None
+            if t["key"] is not None:
+                old = c.execute("SELECT * FROM tasks WHERE client_id=? AND kind=? AND key=?",
+                                (client["client_id"], t["kind"], t["key"])).fetchone()
+            if old:
+                same = old["payload_hash"] == h
+                if not body.get("replace"):
+                    if same:
+                        return 200, self._view(old)
+                    raise TaskError(409, "key_conflict", "this key exists with a different payload; set replace:true")
+                if old["status"] in ("running",):
+                    raise TaskError(409, "task_running", "cannot replace a running task")
+                c.execute("DELETE FROM tasks WHERE task_id=?", (old["task_id"],))
+            tid = "tsk_" + uuid.uuid4().hex[:20]
+            c.execute("""INSERT INTO tasks (task_id, client_id, kind, key, status, priority, mode, prompt, input_text,
+                input_ref, needs, min_tier, context_tokens, max_cost_usd, max_attempts, output, callback, metadata,
+                payload_hash, not_before, expires_at, queued_at) VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (tid, client["client_id"], t["kind"], t["key"], t["priority"], t["mode"], t["prompt"],
+                       t["input_text"], t["input_ref"], json.dumps(t["needs"]), t["min_tier"], t["context_tokens"],
+                       t["max_cost_usd"], t["max_attempts"], json.dumps(t["output"]), json.dumps(t["callback"]),
+                       json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now))
+            row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
+            self._event(c, row, now)
+            return 202, self._view(row)
+
+    def submit_batch(self, client: dict, items: list) -> list:
+        if len(items) > 500:
+            raise TaskError(413, "batch_too_large", "at most 500 tasks per batch")
+        out = []
+        for i, it in enumerate(items):
+            try:
+                st, body = self.submit(client, it)
+                out.append({"index": i, "http_status": st, "task": body})
+            except TaskError as e:
+                out.append({"index": i, "http_status": e.status, **e.body})
+        return out
+
+    # ---- views ---------------------------------------------------------
+    def _view(self, r, with_result=True) -> dict:
+        j = lambda v: json.loads(v) if v else None
+        result = j(r["result"]) if with_result else None
+        err = j(r["error"])
+        return {"task_id": r["task_id"], "kind": r["kind"], "key": r["key"], "status": r["status"],
+                "result": result, "model_used": r["model_used"], "usage": j(r["usage"]), "attempts": r["attempts"],
+                "queued_at": iso(r["queued_at"]), "started_at": iso(r["started_at"]),
+                "finished_at": iso(r["finished_at"]), "error": err, "metadata": j(r["metadata"]),
+                "priority": r["priority"], "mode": r["mode"], "not_before": iso(r["not_before"]),
+                "expires_at": iso(r["expires_at"]), "acked": bool(r["acked"])}
+
+    def _event(self, conn, r, now, status=None):
+        """Record a state change for the pull feed and queue a callback if subscribed."""
+        view = self._view(r)
+        st = status or r["status"]
+        size = len(json.dumps(view["result"])) if view["result"] is not None else 0
+        if size > RESULT_INLINE_MAX:
+            view["result"], view["result_url"] = None, f"/api/v1/tasks/{r['task_id']}"
+        body = dict(view, event=f"task.{st}", attempt=r["attempts"])
+        cur = conn.execute("INSERT INTO events (client_id, task_id, type, body, created_at) VALUES (?,?,?,?,?)",
+                           (r["client_id"], r["task_id"], f"task.{st}", json.dumps(body), now))
+        cb = json.loads(r["callback"]) if r["callback"] else None
+        if cb and st in cb["events"]:
+            conn.execute("""INSERT INTO deliveries (client_id, task_id, event_seq, url, body, event, due_at, delivery_id)
+                VALUES (?,?,?,?,?,?,?,?)""", (r["client_id"], r["task_id"], cur.lastrowid, cb["url"],
+                                              json.dumps(body), f"task.{st}", now, uuid.uuid4().hex))
+
+    def get(self, client_id: str, task_id: str) -> dict | None:
+        with self._db() as c:
+            r = c.execute("SELECT * FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
+        return self._view(r) if r else None
+
+    def list(self, client_id, status=None, kind=None, since=None, limit=100) -> list:
+        q, a = "SELECT * FROM tasks WHERE client_id=?", [client_id]
+        for col, v in (("status", status), ("kind", kind)):
+            if v:
+                q += f" AND {col}=?"
+                a.append(v)
+        if since:
+            q += " AND COALESCE(finished_at, queued_at)>=?"
+            a.append(parse_ts(since))
+        with self._db() as c:
+            rows = c.execute(q + " ORDER BY queued_at DESC LIMIT ?", a + [min(limit, 500)]).fetchall()
+        return [self._view(r, with_result=False) for r in rows]
+
+    def events_since(self, client_id: str, cursor: int = 0, limit: int = 100) -> dict:
+        with self._db() as c:
+            rows = c.execute("SELECT seq, body FROM events WHERE client_id=? AND seq>? ORDER BY seq LIMIT ?",
+                             (client_id, cursor, min(limit, 500))).fetchall()
+        evs = [dict(json.loads(r["body"]), cursor=str(r["seq"])) for r in rows]
+        return {"events": evs, "cursor": str(rows[-1]["seq"]) if rows else str(cursor)}
+
+    # ---- management ----------------------------------------------------
+    def cancel(self, client_id: str, task_id: str) -> dict:
+        now = self.clock()
+        with self._db() as c:
+            r = c.execute("SELECT * FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
+            if not r:
+                raise TaskError(404, "not_found", "no such task")
+            if r["status"] == "running":
+                raise TaskError(409, "task_running", "cannot cancel a running task")
+            if r["status"] in FINAL:
+                return self._view(r)
+            self._finish(c, r, "cancelled", now, error=None)
+            return self._view(c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone())
+
+    def patch(self, client_id: str, task_id: str, body: dict) -> dict:
+        sets, a = [], []
+        try:
+            if "priority" in body:
+                p = int(body["priority"])
+                if not 0 <= p <= 100:
+                    raise ValueError
+                sets.append("priority=?"); a.append(p)
+            for f in ("not_before", "expires_at"):
+                if f in body:
+                    sets.append(f"{f}=?"); a.append(parse_ts(body[f]))
+        except (ValueError, TypeError):
+            raise TaskError(422, "invalid_task", "priority must be 0-100; times must be ISO-8601")
+        if not sets:
+            raise TaskError(422, "invalid_task", "nothing to change")
+        with self._db() as c:
+            r = c.execute("SELECT status FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
+            if not r:
+                raise TaskError(404, "not_found", "no such task")
+            if r["status"] != "queued":
+                raise TaskError(409, "not_queued", f"task is {r['status']}")
+            c.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE task_id=?", a + [task_id])
+            return self._view(c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone())
+
+    def ack(self, client_id: str, task_ids: list) -> int:
+        n = 0
+        with self._db() as c:
+            for tid in task_ids:
+                cur = c.execute("""UPDATE tasks SET acked=1, result=NULL, input_text=NULL WHERE task_id=? AND client_id=?
+                    AND status IN ('done','failed','expired','cancelled')""", (tid, client_id))
+                n += cur.rowcount
+        return n
+
+    # ---- state transitions (worker) ------------------------------------
+    def _finish(self, c, r, status, now, result=None, usage=None, model=None, error=None):
+        c.execute("""UPDATE tasks SET status=?, finished_at=?, result=?, usage=?, model_used=COALESCE(?, model_used),
+            error=?, input_text=NULL WHERE task_id=?""",
+                  (status, now, json.dumps(result) if result is not None else None,
+                   json.dumps(usage) if usage else None, model, json.dumps(error) if error else None, r["task_id"]))
+        self._event(c, c.execute("SELECT * FROM tasks WHERE task_id=?", (r["task_id"],)).fetchone(), now)
+
+    def requeue_running(self) -> int:
+        """After a restart: running tasks go back to queued; the interrupted attempt is not counted."""
+        with self._db() as c:
+            return c.execute("""UPDATE tasks SET status='queued', attempts=MAX(0, attempts-1), started_at=NULL
+                WHERE status='running'""").rowcount
+
+    def expire_due(self) -> int:
+        now = self.clock()
+        n = 0
+        with self._db() as c:
+            for r in c.execute("SELECT * FROM tasks WHERE status='queued' AND expires_at IS NOT NULL AND expires_at<=?",
+                               (now,)).fetchall():
+                self._finish(c, r, "expired", now, error={"code": "expired", "message": "expired before it could run",
+                                                          "retryable": False})
+                n += 1
+        return n
+
+    def claim(self, task_id: str, cand) -> dict | None:
+        now = self.clock()
+        with self._db() as c:
+            cur = c.execute("""UPDATE tasks SET status='running', started_at=?, model_used=?, attempts=attempts+1
+                WHERE task_id=? AND status='queued'""", (now, cand.model.name, task_id))
+            if not cur.rowcount:
+                return None
+            r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+            self._event(c, r, now)
+            day = time.strftime("%Y-%m-%d", time.gmtime(now))
+            c.execute("""INSERT INTO slot_stats (candidate, day, used) VALUES (?,?,1)
+                ON CONFLICT(candidate, day) DO UPDATE SET used=used+1""", (cand.key, day))
+        return dict(r)
+
+    def complete(self, task_id: str, result: dict, usage: dict, model: str):
+        with self._db() as c:
+            r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+            self._finish(c, r, "done", self.clock(), result=result, usage=usage, model=model)
+
+    def fail(self, task_id: str, code: str, message: str, retryable: bool = False):
+        with self._db() as c:
+            r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+            self._finish(c, r, "failed", self.clock(),
+                         error={"code": code, "message": message[:500], "retryable": retryable})
+
+    def retry_later(self, task_id: str, delay: float = 0, count_attempt: bool = True, exclude_model: str | None = None,
+                    min_context: int | None = None):
+        """Back to the queue. A 429 or a context re-match does not count as an attempt."""
+        with self._db() as c:
+            r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+            ex = json.loads(r["excluded_models"])
+            if exclude_model and exclude_model not in ex:
+                ex.append(exclude_model)
+            c.execute("""UPDATE tasks SET status='queued', started_at=NULL, retry_at=?, attempts=attempts-?,
+                excluded_models=?, min_context=MAX(min_context, ?) WHERE task_id=?""",
+                      (self.clock() + delay, 0 if count_attempt else 1, json.dumps(ex), min_context or 0, task_id))
+            self._event(c, c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone(), self.clock())
+
+    def attempts_left(self, row) -> bool:
+        return row["attempts"] < row["max_attempts"]
+
+    def row(self, task_id: str):
+        with self._db() as c:
+            return c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+
+    # ---- matching ------------------------------------------------------
+    def _recent_runs(self, now) -> dict:
+        with self._db() as c:
+            rows = c.execute("""SELECT client_id, COUNT(*) n FROM tasks WHERE started_at>? GROUP BY client_id""",
+                             (now - 3600,)).fetchall()
+            w = {r["client_id"]: r["weight"] or 1.0 for r in c.execute("SELECT client_id, weight FROM clients")}
+        return {r["client_id"]: r["n"] / max(w.get(r["client_id"], 1.0), 0.01) for r in rows}
+
+    def _queued(self, now, limit=300) -> list:
+        with self._db() as c:
+            return c.execute("""SELECT * FROM tasks WHERE status='queued' AND COALESCE(not_before,0)<=? AND retry_at<=?
+                AND (expires_at IS NULL OR expires_at>?) ORDER BY priority DESC, queued_at LIMIT ?""",
+                             (now, now, now, limit)).fetchall()
+
+    def effective_priority(self, r, now, recent) -> float:
+        age = min(60.0, (now - r["queued_at"]) / 3600 * 2)  # +2 per hour waiting, capped
+        return (r["priority"] + age - min(30.0, recent.get(r["client_id"], 0))
+                + (100 if r["mode"] == "interactive" else 0))
+
+    def gate_modes(self, r, cand, now) -> list:
+        """Gate modes to try, in order. interactive: whole budget. normal: above the reserve.
+        idle: only lost capacity, but promoted to normal in the last 10 % of its lifetime so a deadline
+        task is not dropped waiting for slack. A normal task that has waited STARVATION_S may use the
+        reserve once per STARVATION_S per model, so it still progresses under sustained interactive load."""
+        mode = r["mode"]
+        if mode == "idle" and r["expires_at"] and r["expires_at"] > r["queued_at"]:
+            if now >= r["expires_at"] - PROMOTE_FRACTION * (r["expires_at"] - r["queued_at"]):
+                mode = "normal"
+        if mode == "interactive":
+            return ["interactive"]
+        if mode == "idle":
+            return ["idle"]
+        modes = ["normal"]
+        if now - r["queued_at"] >= STARVATION_S and now - self._guarantee.get(cand.key, 0) >= STARVATION_S:
+            modes.append("guarantee")
+        return modes
+
+    def gate_allows(self, r, cand, now) -> bool:
+        for m in self.gate_modes(r, cand, now):
+            if m == "guarantee":
+                if self.gate.check(cand, r["context_tokens"], "interactive", now).allowed:
+                    self._guarantee[cand.key] = now
+                    return True
+            elif self.gate.check(cand, r["context_tokens"], m, now).allowed:
+                return True
+        return False
+
+    def static_ok(self, r, cand) -> bool:
+        """Capability, tier, context and cost rules (not current quota)."""
+        m, out = cand.model, json.loads(r["output"])["max_tokens"]
+        if cand.model.name in json.loads(r["excluded_models"]):
+            return False
+        if not self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],
+                                out, r["min_context"], cands=[cand]):
+            return False
+        return not self._beyond_ceiling(r, cand, out)
+
+    def _beyond_ceiling(self, r, cand, out) -> bool:
+        """Learned ceiling (perf.py) rules the model out, but only while another capable model remains;
+        with no alternative the task runs anyway, which also produces fresh data."""
+        if not self.perf:
+            return False
+        ceil = self.perf.ceiling(cand.model.name)
+        if not ceil or r["context_tokens"] - out <= ceil:
+            return False
+        needs, mt = json.loads(r["needs"]), r["min_tier"]
+        for other in self.reg.candidates(self.env):
+            if other.model.name == cand.model.name or other.model.name in json.loads(r["excluded_models"]):
+                continue
+            if not self.reg.capable(needs, mt, r["context_tokens"], r["max_cost_usd"], out, r["min_context"],
+                                    cands=[other]):
+                continue
+            oc = self.perf.ceiling(other.model.name)
+            if not oc or r["context_tokens"] - out <= oc:
+                return True
+        return False
+
+    def lowest_tier(self, r) -> int:
+        cands = self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],
+                                 json.loads(r["output"])["max_tokens"], r["min_context"],
+                                 cands=self.reg.candidates(self.env))
+        return self.reg.cheapest_tier(cands)
+
+    def next_for(self, cand, now=None, queued=None, recent=None) -> dict | None:
+        """The task a free slot on `cand` should take, or None.
+
+        Highest effective priority wins; among equals the task for which this model is the
+        lowest-tier model that qualifies goes first, so large models are not spent on work a
+        smaller one could do."""
+        now = self.clock() if now is None else now
+        queued = self._queued(now) if queued is None else queued
+        recent = self._recent_runs(now) if recent is None else recent
+        elig = [r for r in queued if self.static_ok(r, cand)]
+        if not elig:
+            return None
+        elig.sort(key=lambda r: (-round(self.effective_priority(r, now, recent)),
+                                 0 if TIERS[cand.model.tier] == self.lowest_tier(r) else 1, r["queued_at"]))
+        for r in elig:
+            if self.gate_allows(r, cand, now):
+                return r
+        return None
+
+    # ---- observability -------------------------------------------------
+    def note_wasted(self, cand, now=None):
+        day = time.strftime("%Y-%m-%d", time.gmtime(self.clock() if now is None else now))
+        with self._db() as c:
+            c.execute("""INSERT INTO slot_stats (candidate, day, wasted_samples) VALUES (?,?,1)
+                ON CONFLICT(candidate, day) DO UPDATE SET wasted_samples=wasted_samples+1""", (cand.key, day))
+
+    def stats(self, client_id: str) -> dict:
+        now = self.clock()
+        with self._db() as c:
+            q = c.execute("SELECT * FROM tasks WHERE client_id=? AND status='queued'", (client_id,)).fetchall()
+            done = c.execute("""SELECT status, COUNT(*) n FROM tasks WHERE client_id=? AND finished_at>? GROUP BY status""",
+                             (client_id, now - 86400)).fetchall()
+            slots = c.execute("SELECT candidate, used, wasted_samples FROM slot_stats WHERE day=?",
+                              (time.strftime("%Y-%m-%d", time.gmtime(now)),)).fetchall()
+        by_kind, by_tier, by_feat = {}, {}, {}
+        for r in q:
+            by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
+            by_tier[r["min_tier"]] = by_tier.get(r["min_tier"], 0) + 1
+            for f in json.loads(r["needs"]):
+                by_feat[f] = by_feat.get(f, 0) + 1
+        return {"queue_depth": len(q), "by_kind": by_kind, "by_min_tier": by_tier, "by_needed_feature": by_feat,
+                "oldest_waiting_s": round(now - min((r["queued_at"] for r in q), default=now)),
+                "last_24h": {r["status"]: r["n"] for r in done},
+                "slots_today": {r["candidate"]: {"used": r["used"], "wasted_samples": r["wasted_samples"]}
+                                for r in slots},
+                "note": "wasted_samples = minutes in which a model had idle capacity and no task was eligible"}
+
+    def explain(self, client_id: str, task_id: str) -> dict:
+        now = self.clock()
+        with self._db() as c:
+            r = c.execute("SELECT * FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
+        if not r:
+            raise TaskError(404, "not_found", "no such task")
+        if r["status"] != "queued":
+            return {"task_id": task_id, "status": r["status"], "summary": f"task is {r['status']}", "candidates": []}
+        if (r["not_before"] or 0) > now:
+            return {"task_id": task_id, "status": "queued", "summary": f"not_before is {iso(r['not_before'])}",
+                    "candidates": []}
+        if r["retry_at"] > now:
+            return {"task_id": task_id, "status": "queued", "candidates": [],
+                    "summary": f"backing off after a failed attempt until {iso(r['retry_at'])}"}
+        cands, soonest, rows = [], None, []
+        for cand in self.reg.candidates(self.env):
+            if not self.static_ok(r, cand):
+                continue
+            d = self.gate.check(cand, r["context_tokens"], self.gate_modes(r, cand, now)[0], now)
+            rows.append({"candidate": cand.key, "tier": cand.model.tier, "can_run_now": d.allowed,
+                         "reasons": d.reasons, "retry_at": iso(d.wait_until), "source": d.source})
+            if d.wait_until and (soonest is None or d.wait_until < soonest):
+                soonest = d.wait_until
+        if any(x["can_run_now"] for x in rows):
+            summary = "a slot is free; the worker will pick it up on its next pass (or higher-priority tasks go first)"
+        elif soonest:
+            summary = f"no eligible model has a free slot until {iso(soonest)}"
+        else:
+            summary = "no eligible model has a free slot and none has a known refill time"
+        return {"task_id": task_id, "status": "queued", "summary": summary, "candidates": rows}
+
+    def purge(self):
+        now = self.clock()
+        with self._db() as c:
+            c.execute("UPDATE tasks SET result=NULL WHERE finished_at<? AND result IS NOT NULL", (now - RETENTION_S,))
+            c.execute("DELETE FROM events WHERE created_at<?", (now - RETENTION_S,))
+            c.execute("DELETE FROM deliveries WHERE status!='pending' AND due_at<?", (now - RETENTION_S,))

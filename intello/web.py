@@ -47,6 +47,7 @@ from intello.routes.integration_routes import router as integration_router
 from intello.routes.literary_routes import router as literary_router
 
 app = FastAPI(title="L'Intello")
+TASKS_ENABLED = os.environ.get("INTELLO_TASKS", "1") != "0"
 
 # Register route modules
 app.include_router(ocr_router)
@@ -54,6 +55,17 @@ app.include_router(ocr_compat_router)
 app.include_router(speech_router)
 app.include_router(integration_router)
 app.include_router(literary_router)
+
+if TASKS_ENABLED:
+    from intello import registry as _registry, quota as _quota, tasks as _tasks, taskworker as _taskworker, perf as _perf
+    from intello.routes import task_routes
+    _reg = _registry.load()
+    _gate = _quota.Gate(_reg)
+    _store = _tasks.TaskStore(_reg, _gate)
+    from intello import gatebridge as _gatebridge
+    _gatebridge.install(_gate, _reg)
+    _store.perf = _perf.Perf(_reg)
+    task_routes.install(app, _store, _gate, _taskworker.Worker(_store, _gate, _reg, perf=_store.perf), _reg, _store.perf)
 
 # Auth — all credentials from environment variables (NO hardcoded defaults)
 import json as _json
@@ -113,6 +125,9 @@ def filter_providers_for_user(providers: list, user: str) -> list:
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        # Task API: LAN-trusted by default; the router enforces client keys when INTELLO_TASK_AUTH=key
+        if request.url.path.startswith("/api/v1/") and TASKS_ENABLED:
+            return await call_next(request)
         # Trust Docker internal network (other containers)
         client_ip = request.client.host if request.client else ""
         if client_ip.startswith("172.") or client_ip == "127.0.0.1":

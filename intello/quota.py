@@ -1,0 +1,334 @@
+"""Quota gate — one shared, persistent view of what each account may still spend.
+
+Keyed by account (API key), never by client, so every client draws on one budget.
+Each limit is a Rule (see registry.py):
+
+  rolling   sliding window, refills continuously (100/day = one every 864 s)
+  fixed     calendar window that resets at a wall-clock time in a timezone
+  interval  at most one request per N seconds
+
+Three call modes compete for the same budget:
+
+  interactive  may spend everything
+  normal       must leave the interactive reserve untouched
+  idle         as normal, and only spends capacity that would otherwise be lost:
+               rolling/fixed: when remaining/amount is above a threshold that falls
+               to 0 as a fixed window approaches its reset; interval: when ready.
+
+Provider response headers (x-ratelimit-remaining-*, retry-after) override the local
+count: the lower of the two wins. State is SQLite so it survives restarts.
+"""
+import os
+import re
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime, time as dtime, timedelta
+from zoneinfo import ZoneInfo
+
+DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
+KEEP_S = 32 * 86400  # longest window (month) plus slack
+HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
+
+
+@dataclass
+class Decision:
+    allowed: bool
+    wait_until: float | None = None   # earliest time it could pass; None = never / unknown
+    reasons: list = field(default_factory=list)
+    source: str = "counted"
+
+
+def parse_duration(v) -> float | None:
+    """'2m59.56s', '1h2m', '45s', '20ms', '120' -> seconds."""
+    if v is None:
+        return None
+    s = str(v).strip().lower()
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    parts = re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", s)
+    if not parts:
+        return None
+    mult = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+    return sum(float(n) * mult[u] for n, u in parts)
+
+
+def fixed_bounds(rule, now: float) -> tuple[float, float]:
+    """(start, next_reset) of the calendar window containing `now`."""
+    tz = ZoneInfo(rule.reset_tz)
+    hh, mm = (int(x) for x in rule.reset_at.split(":"))
+    local = datetime.fromtimestamp(now, tz)
+    at = dtime(hh, mm)
+    if rule.window_s >= 28 * 86400:  # month: resets on the 1st
+        y, m = local.year, local.month
+        start = datetime.combine(date(y, m, 1), at, tz)
+        if start > local:
+            y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+            start = datetime.combine(date(y, m, 1), at, tz)
+        ny, nm = (y, m + 1) if m < 12 else (y + 1, 1)
+        return start.timestamp(), datetime.combine(date(ny, nm, 1), at, tz).timestamp()
+    if rule.window_s >= 86400:  # day
+        d = local.date()
+        start = datetime.combine(d, at, tz)
+        if start > local:
+            d -= timedelta(days=1)
+            start = datetime.combine(d, at, tz)
+        return start.timestamp(), datetime.combine(d + timedelta(days=1), at, tz).timestamp()
+    start = (now // rule.window_s) * rule.window_s  # minute / hour: epoch aligned
+    return start, start + rule.window_s
+
+
+class Gate:
+    def __init__(self, registry, db_path: str | None = None, clock=time.time, env=os.environ):
+        self.reg = registry
+        self.db_path = db_path or DB_PATH
+        self.clock = clock
+        self.env = env
+        d = registry.defaults
+        self.threshold = float(d.get("idle_pressure_threshold", 0.6))
+        self.reserve = float(d.get("interactive_reserve", 0.2))
+        self._init()
+
+    # ---- storage -------------------------------------------------------
+    @contextmanager
+    def _db(self):
+        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=5)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _init(self):
+        with self._db() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, model TEXT NOT NULL,
+                ts REAL NOT NULL, tokens INTEGER NOT NULL, mode TEXT NOT NULL)""")
+            c.execute("CREATE INDEX IF NOT EXISTS usage_acct ON usage(account, ts)")
+            c.execute("""CREATE TABLE IF NOT EXISTS holds (
+                account TEXT NOT NULL, model TEXT NOT NULL, until REAL NOT NULL, reason TEXT,
+                PRIMARY KEY (account, model))""")
+            c.execute("""CREATE TABLE IF NOT EXISTS obs (
+                account TEXT NOT NULL, model TEXT NOT NULL, remaining_requests REAL, remaining_tokens REAL,
+                reset_requests_at REAL, reset_tokens_at REAL, observed_at REAL NOT NULL,
+                PRIMARY KEY (account, model))""")
+
+    # ---- recording -----------------------------------------------------
+    def record(self, cand, tokens: int = 0, mode: str = "idle", headers: dict | None = None, now=None):
+        now = self.clock() if now is None else now
+        with self._db() as c:
+            c.execute("INSERT INTO usage (account, model, ts, tokens, mode) VALUES (?,?,?,?,?)",
+                      (cand.account.name, cand.model.name, now, int(tokens), mode))
+            c.execute("DELETE FROM usage WHERE ts < ?", (now - KEEP_S,))
+        if headers:
+            self.observe(cand, headers, now)
+
+    def observe(self, cand, headers: dict, now=None):
+        """Store provider-reported remaining credit (works on 429 responses too)."""
+        now = self.clock() if now is None else now
+        h = {k.lower(): v for k, v in headers.items()}
+        rr = _num(h.get("x-ratelimit-remaining-requests"))
+        rt = _num(h.get("x-ratelimit-remaining-tokens"))
+        dr = parse_duration(h.get("x-ratelimit-reset-requests"))
+        dt = parse_duration(h.get("x-ratelimit-reset-tokens"))
+        if rr is None and rt is None:
+            return
+        with self._db() as c:
+            c.execute("""INSERT INTO obs VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(account, model) DO UPDATE SET remaining_requests=excluded.remaining_requests,
+                remaining_tokens=excluded.remaining_tokens, reset_requests_at=excluded.reset_requests_at,
+                reset_tokens_at=excluded.reset_tokens_at, observed_at=excluded.observed_at""",
+                      (cand.account.name, cand.model.name, rr, rt,
+                       now + dr if dr is not None else None, now + dt if dt is not None else None, now))
+
+    def hold(self, cand, until: float, reason: str = "429", scope: str = "model"):
+        model = cand.model.name if scope == "model" else ""
+        with self._db() as c:
+            c.execute("""INSERT INTO holds VALUES (?,?,?,?) ON CONFLICT(account, model)
+                DO UPDATE SET until=excluded.until, reason=excluded.reason""",
+                      (cand.account.name, model, until, reason))
+
+    def held_until(self, cand, now=None) -> float | None:
+        now = self.clock() if now is None else now
+        with self._db() as c:
+            rows = c.execute("SELECT until FROM holds WHERE account=? AND model IN (?, '') AND until > ?",
+                             (cand.account.name, cand.model.name, now)).fetchall()
+        return max((r["until"] for r in rows), default=None)
+
+    def last_observed(self, account: str) -> float:
+        with self._db() as c:
+            r = c.execute("SELECT MAX(observed_at) m FROM obs WHERE account=?", (account,)).fetchone()
+        return r["m"] or 0.0
+
+    # ---- rule evaluation -----------------------------------------------
+    def _rules(self, cand):
+        """(rule, model_scope) pairs; model_scope None = whole account."""
+        rs = [(r, cand.model.name) for r in cand.model.rules] + [(r, None) for r in cand.account.rules]
+        if not rs:
+            from .registry import Rule
+            rs = [(Rule.parse(self.reg.defaults.get("unknown_limit",
+                  {"unit": "requests", "amount": 100, "per": "day", "mode": "rolling"})), cand.model.name)]
+        return rs
+
+    def _rows(self, account, model, since):
+        q = "SELECT ts, tokens FROM usage WHERE account=? AND ts>=?"
+        a = [account, since]
+        if model is not None:
+            q += " AND model=?"
+            a.append(model)
+        with self._db() as c:
+            return c.execute(q + " ORDER BY ts", a).fetchall()
+
+    def _header_remaining(self, cand, rule, scope, now):
+        """Provider-reported remaining for this rule, adjusted for use since, or None."""
+        if rule.mode == "interval":
+            return None
+        with self._db() as c:
+            o = c.execute("SELECT * FROM obs WHERE account=? AND model=?",
+                          (cand.account.name, cand.model.name)).fetchone()
+        if not o:
+            return None
+        # headers describe one request window and one token window: the longest request
+        # rule and the first token rule of the scope they were reported for
+        group = [r for r, s in self._rules(cand) if r.unit == rule.unit and s == scope and r.mode != "interval"]
+        if rule.unit == "requests":
+            if rule is not max(group, key=lambda r: r.window_s):
+                return None
+            rem, reset = o["remaining_requests"], o["reset_requests_at"]
+        else:
+            if rule is not group[0]:
+                return None
+            rem, reset = o["remaining_tokens"], o["reset_tokens_at"]
+        if reset is None:
+            reset = o["observed_at"] + HEADER_TTL_S   # provider sent no reset time: do not trust it for long
+        if rem is None or now >= reset:
+            return None
+        used_since = self._rows(cand.account.name, scope, o["observed_at"])
+        spent = len([r for r in used_since if r["ts"] > o["observed_at"]]) if rule.unit == "requests" \
+            else sum(r["tokens"] for r in used_since if r["ts"] > o["observed_at"])
+        return max(0.0, rem - spent), reset
+
+    def _state(self, cand, rule, scope, now) -> dict:
+        """Used / remaining / next time capacity returns for one rule."""
+        acct = cand.account.name
+        if rule.mode == "interval":
+            rows = self._rows(acct, scope, now - rule.window_s * 2)
+            last = max((r["ts"] for r in rows), default=None)
+            ready = last is None or now >= last + rule.window_s
+            return {"amount": 1.0, "used": 0.0 if ready else 1.0, "remaining": 1.0 if ready else 0.0,
+                    "next_refill": None if ready else last + rule.window_s, "last": last, "source": "counted",
+                    "rows": []}
+        if rule.mode == "fixed":
+            start, nxt = fixed_bounds(rule, now)
+        else:
+            start, nxt = now - rule.window_s, None
+        rows = self._rows(acct, scope, start)
+        units = [1 if rule.unit == "requests" else r["tokens"] for r in rows]
+        used = float(sum(units))
+        remaining = rule.amount - used
+        source, refill = "counted", nxt
+        hr = self._header_remaining(cand, rule, scope, now)
+        if hr is not None:   # a live provider reading is in play; the lower of it and our count wins
+            source = "header"
+            if hr[0] < remaining:
+                remaining, refill = hr[0], hr[1] if hr[1] else refill
+        if rule.mode == "rolling" and refill is None and rows:
+            refill = rows[0]["ts"] + rule.window_s
+        return {"amount": rule.amount, "used": rule.amount - remaining, "remaining": remaining,
+                "next_refill": refill, "source": source, "rows": list(zip((r["ts"] for r in rows), units)),
+                "start": start, "next_reset": nxt}
+
+    def _free_at(self, rule, st, cap, now):
+        """Earliest time `used` <= cap (i.e. enough room for the call), or None."""
+        if rule.mode == "fixed":
+            return st["next_reset"] if cap >= 0 else None
+        if cap < 0:
+            return None
+        used = st["amount"] - st["remaining"]
+        if rule.mode == "rolling" and st["source"] == "counted":
+            for ts, u in st["rows"]:
+                used -= u
+                if used <= cap:
+                    return ts + rule.window_s
+        return st["next_refill"] or now + 60
+
+    # ---- decisions -----------------------------------------------------
+    def check(self, cand, tokens: int = 0, mode: str = "idle", now=None) -> Decision:
+        now = self.clock() if now is None else now
+        hold = self.held_until(cand, now)
+        if hold:
+            return Decision(False, hold, [f"held until {hold:.0f} (provider back-off)"])
+        waits, reasons, source = [], [], "counted"
+        impossible = False
+        for rule, scope in self._rules(cand):
+            st = self._state(cand, rule, scope, now)
+            if st["source"] == "header":
+                source = "header"
+            if rule.mode == "interval":
+                factor = 1.0 if mode == "interactive" else 1.0 / (1.0 - self.reserve)
+                last = st["last"]
+                if last is not None and now < last + rule.window_s * factor:
+                    waits.append(last + rule.window_s * factor)
+                    reasons.append(f"interval {rule.window_s:.0f}s not elapsed")
+                continue
+            need = 1.0 if rule.unit == "requests" else float(tokens)
+            floor = 0.0 if mode == "interactive" else self.reserve * rule.amount
+            if mode != "interactive" and rule.unit == "tokens":
+                floor = 0.0  # token buckets refill within a minute; no reserve needed
+            if need > rule.amount:
+                impossible = True
+                reasons.append(f"needs {need:.0f} {rule.unit} but limit is {rule.amount:.0f}/{rule.mode}")
+                continue
+            if st["remaining"] - need < floor:
+                when = self._free_at(rule, st, rule.amount - need - floor, now)
+                waits.append(when) if when else None
+                reasons.append(f"{rule.unit} budget {st['remaining']:.0f}/{rule.amount:.0f} at the "
+                               f"{'interactive reserve' if floor else 'limit'}")
+                continue
+            if mode == "idle":
+                frac = st["remaining"] / rule.amount
+                thr = self.threshold
+                if rule.mode == "fixed":
+                    thr *= max(0.0, (st["next_reset"] - now) / rule.window_s)
+                if frac < thr:
+                    # wait until the window has refilled / reset enough
+                    when = self._free_at(rule, st, rule.amount - max(thr * rule.amount, need + floor), now)
+                    waits.append(when) if when else None
+                    reasons.append(f"{frac:.0%} free is below the idle threshold {thr:.0%}")
+        if impossible:
+            return Decision(False, None, reasons, source)
+        if reasons:
+            return Decision(False, max(waits) if waits else None, reasons, source)
+        return Decision(True, None, [], source)
+
+    def snapshot(self, now=None) -> list:
+        """Per candidate and rule: limit, used, remaining, source, next refill, reserve."""
+        now = self.clock() if now is None else now
+        out = []
+        for cand in self.reg.candidates(self.env):
+            rules = []
+            for rule, scope in self._rules(cand):
+                st = self._state(cand, rule, scope, now)
+                rules.append({
+                    "unit": rule.unit, "mode": rule.mode, "scope": "model" if scope else "account",
+                    "limit": rule.amount, "used": round(st["used"], 2), "remaining": round(st["remaining"], 2),
+                    "source": st["source"], "next_refill": st.get("next_refill"),
+                    "next_reset": st.get("next_reset"),
+                    "interactive_reserve": round(self.reserve * rule.amount, 2) if rule.mode != "interval" else None,
+                })
+            out.append({"candidate": cand.key, "model": cand.model.name, "account": cand.account.name,
+                        "tier": cand.model.tier, "held_until": self.held_until(cand, now), "rules": rules})
+        return out
+
+
+def _num(v):
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None

@@ -1,0 +1,72 @@
+"""One OpenAI-compatible chat call that keeps the response headers.
+
+Every provider in the registry exposes /chat/completions, so a single httpx call
+replaces the per-provider SDKs and lets the quota gate see rate-limit headers
+(on errors too).
+"""
+import os
+from dataclasses import dataclass, field
+
+import httpx
+
+from .quota import parse_duration
+
+
+@dataclass
+class CallResult:
+    content: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    headers: dict = field(default_factory=dict)
+
+
+class ProviderError(Exception):
+    """kind: rate_limit | context_overflow | auth (401/402/403) | server | client | network"""
+
+    def __init__(self, kind, status=0, message="", retry_after=None, headers=None):
+        super().__init__(f"{kind} ({status}): {message}")
+        self.kind, self.status, self.message = kind, status, message
+        self.retry_after, self.headers = retry_after, headers or {}
+
+
+_OVERFLOW = ("context length", "context_length", "maximum context", "too long", "too many tokens",
+             "reduce the length", "exceeds the context", "token limit")
+
+
+def classify(status: int, body: str, headers: dict) -> ProviderError:
+    low = body.lower()
+    h = {k.lower(): v for k, v in headers.items()}
+    ra = parse_duration(h.get("retry-after")) or parse_duration(h.get("x-ratelimit-reset-requests"))
+    msg = body[:300]
+    if status == 429:
+        return ProviderError("rate_limit", status, msg, ra, h)
+    if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now
+        return ProviderError("auth", status, msg, None, h)
+    if status in (400, 413, 422) and any(t in low for t in _OVERFLOW):
+        return ProviderError("context_overflow", status, msg, None, h)
+    if status >= 500:
+        return ProviderError("server", status, msg, ra, h)
+    return ProviderError("client", status, msg, None, h)
+
+
+async def chat(base_url: str, api_key: str, model_id: str, messages: list, max_tokens: int,
+               defaults: dict | None = None, timeout: float = 120, transport=None) -> CallResult:
+    body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, **(defaults or {})}
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    if "openrouter" in base_url:
+        headers["HTTP-Referer"] = os.environ.get("INTELLO_URL", "https://github.com/collaed/lintello")
+        headers["X-Title"] = "Intello"
+    try:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport) as c:
+            r = await c.post(base_url.rstrip("/") + "/chat/completions", json=body, headers=headers)
+    except (httpx.TimeoutException, httpx.TransportError) as e:
+        raise ProviderError("network", 0, type(e).__name__)
+    if r.status_code != 200:
+        raise classify(r.status_code, r.text, dict(r.headers))
+    data = r.json()
+    try:
+        text = data["choices"][0]["message"].get("content") or ""
+    except (KeyError, IndexError, TypeError):
+        raise ProviderError("server", 200, "malformed response", None, dict(r.headers))
+    u = data.get("usage") or {}
+    return CallResult(text, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), dict(r.headers))

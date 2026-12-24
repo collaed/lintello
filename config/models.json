@@ -1,0 +1,999 @@
+{
+ "_comment": "Routable models. Limits are a list of rules; modes: rolling (sliding window, refills continuously), fixed (calendar window that resets at reset.at in reset.tz), interval (one request per every_s seconds). Facts (context, modalities) come from intello.discover; tier, limits and request_defaults are curated. limits_source=declared means unverified: provider headers overwrite them at runtime. 'json' is delivered by Intello itself (schema validation + one retry) for every text model, so it is added at load time.",
+ "defaults": {
+  "idle_pressure_threshold": 0.6,
+  "interactive_reserve": 0.2,
+  "unknown_limit": {
+   "unit": "requests",
+   "amount": 100,
+   "mode": "rolling",
+   "per": "day"
+  }
+ },
+ "providers": {
+  "groq": {
+   "base_url": "https://api.groq.com/openai/v1"
+  },
+  "google": {
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai"
+  },
+  "mistral": {
+   "base_url": "https://api.mistral.ai/v1"
+  },
+  "cohere": {
+   "base_url": "https://api.cohere.ai/compatibility/v1"
+  },
+  "cloudflare": {
+   "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1"
+  },
+  "openrouter": {
+   "base_url": "https://openrouter.ai/api/v1"
+  }
+ },
+ "accounts": {
+  "groq": {
+   "provider": "groq",
+   "key_env": [
+    "GROQ_API_KEY"
+   ],
+   "limits": [],
+   "limits_source": "declared"
+  },
+  "google-1": {
+   "provider": "google",
+   "key_env": [
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY"
+   ],
+   "limits": [],
+   "limits_source": "declared"
+  },
+  "google-2": {
+   "provider": "google",
+   "key_env": [
+    "GOOGLE_API_KEY_2"
+   ],
+   "limits": [],
+   "limits_source": "declared"
+  },
+  "mistral": {
+   "provider": "mistral",
+   "key_env": [
+    "MISTRAL_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 30,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 500000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared"
+  },
+  "cohere": {
+   "provider": "cohere",
+   "key_env": [
+    "COHERE_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "month",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "declared"
+  },
+  "cloudflare": {
+   "provider": "cloudflare",
+   "key_env": [
+    "CLOUDFLARE_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 500,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "declared"
+  },
+  "openrouter": {
+   "provider": "openrouter",
+   "key_env": [
+    "OPENROUTER_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared"
+  }
+ },
+ "models": {
+  "gpt-oss-120b@groq": {
+   "provider": "groq",
+   "model": "openai/gpt-oss-120b",
+   "tier": "large",
+   "accounts": [
+    "groq"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "rolling",
+     "per": "day"
+    },
+    {
+     "unit": "tokens",
+     "amount": 8000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gpt-oss-20b@groq": {
+   "provider": "groq",
+   "model": "openai/gpt-oss-20b",
+   "tier": "medium",
+   "accounts": [
+    "groq"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "rolling",
+     "per": "day"
+    },
+    {
+     "unit": "tokens",
+     "amount": 8000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen3.8-27b@groq": {
+   "provider": "groq",
+   "model": "qwen/qwen3.8-27b",
+   "tier": "medium",
+   "accounts": [
+    "groq"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 16384,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "rolling",
+     "per": "day"
+    },
+    {
+     "unit": "tokens",
+     "amount": 8000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "request_defaults": {
+    "reasoning_effort": "none"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.1-flash-lite": {
+   "provider": "google",
+   "model": "gemini-3.1-flash-lite",
+   "tier": "lite",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 15,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-2.5-flash-lite": {
+   "provider": "google",
+   "model": "gemini-2.5-flash-lite",
+   "tier": "lite",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 15,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.5-flash": {
+   "provider": "google",
+   "model": "gemini-3.5-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 250,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-2.5-flash": {
+   "provider": "google",
+   "model": "gemini-2.5-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 250,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemma-4-31b-it@google": {
+   "provider": "google",
+   "model": "gemma-4-31b-it",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 262144,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 250,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.1-pro": {
+   "provider": "google",
+   "model": "gemini-3.1-pro-preview",
+   "tier": "large",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 50,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 5,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-2.5-pro": {
+   "provider": "google",
+   "model": "gemini-2.5-pro",
+   "tier": "large",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 50,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 5,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "ministral-8b": {
+   "provider": "mistral",
+   "model": "ministral-8b-latest",
+   "tier": "lite",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mistral-small": {
+   "provider": "mistral",
+   "model": "mistral-small-latest",
+   "tier": "medium",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "codestral": {
+   "provider": "mistral",
+   "model": "codestral-latest",
+   "tier": "medium",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 256000,
+   "features": [
+    "code",
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mistral-medium": {
+   "provider": "mistral",
+   "model": "mistral-medium-latest",
+   "tier": "large",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "magistral-medium": {
+   "provider": "mistral",
+   "model": "magistral-medium-latest",
+   "tier": "large",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-r7b": {
+   "provider": "cohere",
+   "model": "command-r7b-12-2024",
+   "tier": "lite",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 132000,
+   "features": [
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-a-vision": {
+   "provider": "cohere",
+   "model": "command-a-vision-07-2025",
+   "tier": "medium",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 128000,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-a": {
+   "provider": "cohere",
+   "model": "command-a-03-2025",
+   "tier": "large",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 288000,
+   "features": [
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-a-reasoning": {
+   "provider": "cohere",
+   "model": "command-a-reasoning-08-2025",
+   "tier": "large",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 288768,
+   "features": [
+    "reasoning",
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "granite-4.0-h-micro@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/ibm-granite/granite-4.0-h-micro",
+   "tier": "lite",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 131000,
+   "features": [
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gpt-oss-20b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/openai/gpt-oss-20b",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 128000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gpt-oss-120b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/openai/gpt-oss-120b",
+   "tier": "large",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 128000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen3.8-27b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/qwen/qwen3.8-27b",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "request_defaults": {
+    "reasoning_effort": "none"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemma-4-26b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/google/gemma-4-26b-a4b-it",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 256000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "llama-4-scout@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 131000,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mistral-small-3.1@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 128000,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "glm-4.7-flash@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "llama-3.3-70b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+   "tier": "large",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 24000,
+   "features": [
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen2.5-coder-32b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/qwen/qwen2.5-coder-32b-instruct",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 32768,
+   "features": [
+    "code",
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "lfm-3-1.7b@or": {
+   "provider": "openrouter",
+   "model": "liquid/lfm-3-1.7b:free",
+   "tier": "lite",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 262144,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 8192,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemma-4-31b-it@or": {
+   "provider": "openrouter",
+   "model": "google/gemma-4-31b-it:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 262144,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "intellect-4@or": {
+   "provider": "openrouter",
+   "model": "prime-intellect/intellect-4:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "particle-1@or": {
+   "provider": "openrouter",
+   "model": "particle-ai/particle-1:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 943718,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "glm-5.3@or": {
+   "provider": "openrouter",
+   "model": "z-ai/glm-5.3:free",
+   "tier": "large",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 943718,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3-ultra@or": {
+   "provider": "openrouter",
+   "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+   "tier": "large",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3.5-super-vl@or": {
+   "provider": "openrouter",
+   "model": "nvidia/nemotron-3.5-super-vl:free",
+   "tier": "large",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 131072,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  }
+ }
+}

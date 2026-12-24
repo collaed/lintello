@@ -1,0 +1,194 @@
+"""Model capability registry — loads config/models.json.
+
+A *candidate* is one model served through one account (API key). A model that
+lists two accounts (e.g. two Google keys) is two candidates with independent quotas.
+"""
+import json
+import os
+from dataclasses import dataclass, field
+
+TIERS = {"lite": 0, "medium": 1, "large": 2}
+PERIOD_S = {"minute": 60, "hour": 3600, "day": 86400, "month": 30 * 86400}
+
+DEFAULT_PATH = os.environ.get(
+    "INTELLO_MODELS",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "models.json"),
+)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One limit. mode: rolling | fixed | interval."""
+    unit: str            # requests | tokens
+    amount: float
+    mode: str
+    window_s: float      # window length, or the interval for mode=interval
+    reset_at: str = "00:00"
+    reset_tz: str = "UTC"
+
+    @classmethod
+    def parse(cls, d: dict) -> "Rule":
+        mode = d.get("mode", "rolling")
+        if mode not in ("rolling", "fixed", "interval"):
+            raise ValueError(f"unknown limit mode {mode!r}")
+        if mode == "interval":
+            window = float(d["every_s"])
+        else:
+            window = PERIOD_S[d["per"]]
+        reset = d.get("reset") or {}
+        return cls(d.get("unit", "requests"), float(d.get("amount", 1)), mode, window,
+                   reset.get("at", "00:00"), reset.get("tz", "UTC"))
+
+
+@dataclass(frozen=True)
+class Account:
+    name: str
+    provider: str
+    key_env: tuple
+    rules: tuple
+    max_concurrency: int = 1
+
+    def api_key(self, env=os.environ) -> str:
+        for var in self.key_env:
+            if env.get(var):
+                return env[var]
+        return ""
+
+
+@dataclass(frozen=True)
+class Model:
+    name: str
+    provider: str
+    model_id: str
+    tier: str
+    context_window: int
+    max_output_tokens: int
+    features: frozenset
+    accounts: tuple
+    rules: tuple
+    request_defaults: dict
+    cost_in: float
+    cost_out: float
+
+    @property
+    def paid(self) -> bool:
+        return self.cost_in > 0 or self.cost_out > 0
+
+    def est_cost(self, in_tokens: int, out_tokens: int) -> float:
+        return in_tokens / 1000 * self.cost_in + out_tokens / 1000 * self.cost_out
+
+
+@dataclass(frozen=True)
+class Candidate:
+    model: Model
+    account: Account
+
+    @property
+    def key(self) -> str:
+        return f"{self.account.name}/{self.model.name}"
+
+
+@dataclass
+class Registry:
+    models: dict
+    accounts: dict
+    providers: dict
+    defaults: dict = field(default_factory=dict)
+
+    def candidates(self, env=os.environ, require_key: bool = True) -> list:
+        out = []
+        for m in self.models.values():
+            for an in m.accounts:
+                a = self.accounts[an]
+                if require_key and not a.api_key(env):
+                    continue
+                out.append(Candidate(m, a))
+        return out
+
+    def base_url(self, provider: str, env=os.environ) -> str:
+        return self.providers[provider]["base_url"].format_map(_Env(env))
+
+    def capable(self, needs, min_tier="lite", context_tokens=0, max_cost_usd=0.0,
+                out_tokens=0, min_context=0, cands=None) -> list:
+        """Candidates that could ever serve a task (ignores current quota)."""
+        need = set(needs or [])
+        floor = TIERS[min_tier]
+        res = []
+        for c in (cands if cands is not None else self.candidates()):
+            m = c.model
+            if not need <= m.features or TIERS[m.tier] < floor:
+                continue
+            if context_tokens > m.context_window or m.context_window < min_context:
+                continue
+            if m.paid and m.est_cost(max(0, context_tokens - out_tokens), out_tokens) > max_cost_usd:
+                continue
+            res.append(c)
+        return res
+
+    def why_none(self, needs, min_tier, context_tokens, max_cost_usd, cands=None) -> dict:
+        """Which constraint kills every candidate, and the closest model."""
+        cands = cands if cands is not None else self.candidates()
+        need = set(needs or [])
+        steps = [
+            ("needs", lambda m: need <= m.features),
+            ("min_tier", lambda m: TIERS[m.tier] >= TIERS[min_tier]),
+            ("context_tokens", lambda m: context_tokens <= m.context_window),
+            ("max_cost_usd", lambda m: not m.paid or m.est_cost(context_tokens, 0) <= max_cost_usd),
+        ]
+        pool = list({c.model.name: c.model for c in cands}.values())
+        for name, ok in steps:
+            nxt = [m for m in pool if ok(m)]
+            if not nxt:
+                closest = max(pool, key=lambda m: (len(need & m.features), m.context_window), default=None)
+                return {"failed_constraint": name, "closest_model": closest.name if closest else None,
+                        "detail": _detail(name, need, min_tier, context_tokens, closest)}
+            pool = nxt
+        return {"failed_constraint": None, "closest_model": None, "detail": ""}
+
+    def cheapest_tier(self, cands: list) -> int:
+        return min((TIERS[c.model.tier] for c in cands), default=0)
+
+
+class _Env(dict):
+    def __init__(self, env):
+        self._env = env
+
+    def __missing__(self, k):
+        return self._env.get(k, "")
+
+
+def _detail(name, need, min_tier, ctx, closest):
+    if closest is None:
+        return "no model has a configured key"
+    if name == "needs":
+        return f"no model offers all of {sorted(need)}; closest {closest.name} has {sorted(closest.features)}"
+    if name == "min_tier":
+        return f"no model reaches tier {min_tier}"
+    if name == "context_tokens":
+        return f"{ctx} tokens exceed every context window (largest {closest.context_window})"
+    return "every eligible model is paid and max_cost_usd is too low"
+
+
+def load(path: str = None) -> Registry:
+    with open(path or DEFAULT_PATH) as f:
+        raw = json.load(f)
+    accounts = {
+        n: Account(n, a["provider"], tuple(a["key_env"]), tuple(Rule.parse(r) for r in a.get("limits", [])),
+                   a.get("max_concurrency", 1))
+        for n, a in raw["accounts"].items()
+    }
+    models = {}
+    for n, m in raw["models"].items():
+        bad = [a for a in m["accounts"] if a not in accounts]
+        if bad:
+            raise ValueError(f"model {n}: unknown account {bad}")
+        if m["tier"] not in TIERS:
+            raise ValueError(f"model {n}: unknown tier {m['tier']!r}")
+        feats = set(m.get("features", ["text"]))
+        if "text" in feats:
+            feats.add("json")  # delivered by Intello: schema validation + one retry
+        models[n] = Model(n, m["provider"], m["model"], m["tier"], int(m["context_window"]),
+                          int(m.get("max_output_tokens") or 4096), frozenset(feats), tuple(m["accounts"]),
+                          tuple(Rule.parse(r) for r in m.get("limits", [])), dict(m.get("request_defaults", {})),
+                          float(m.get("cost_per_1k_input", 0)), float(m.get("cost_per_1k_output", 0)))
+    return Registry(models, accounts, raw["providers"], raw.get("defaults", {}))

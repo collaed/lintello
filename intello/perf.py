@@ -1,0 +1,156 @@
+"""Model performance ledger — learns how each model behaves as the input grows.
+
+Every model call is recorded with its real input size. Sizes are bucketed in bands of 5% of the
+model's declared context window (a 120k model resolves at 6k, a 45k one at 2.25k). From the
+data we derive a *learned ceiling*: the input size where the success rate falls clearly below
+the model's own baseline. The matcher prefers other models above that ceiling, so we find out
+that "120k is fine until ~79k" or "45k is fine until ~42k" without trusting the declared number.
+
+Outcome per run: ok | invalid_output | empty | timeout | server | overflow.
+overflow means the provider itself rejected the size: hard evidence that caps the ceiling directly.
+Optional client feedback (score 0-1 per task) counts as a failure below 0.5.
+Only the last WINDOW_DAYS count, so a model that improves gets another chance.
+"""
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+
+DB_PATH = os.environ.get("PERF_DB", "/data/perf.db")
+WINDOW_DAYS = float(os.environ.get("INTELLO_PERF_DAYS", "30"))
+BAND_FRACTION = 0.05
+MIN_TOTAL, MIN_BAND = 20, 5
+DROP = 0.15            # a band is degraded when success < baseline - DROP
+FLOOR = 0.5            # ...and never above this threshold floor
+OVERFLOW_MARGIN = 0.95
+FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
+
+
+class Perf:
+    def __init__(self, registry, db_path=None, clock=time.time):
+        self.reg, self.db_path, self.clock = registry, db_path or DB_PATH, clock
+        self._cache: dict = {}
+        with self._db() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, model TEXT NOT NULL, task_id TEXT,
+                kind TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER, latency_s REAL,
+                outcome TEXT NOT NULL, score REAL)""")
+            c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
+
+    @contextmanager
+    def _db(self):
+        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=5)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def record(self, model: str, input_tokens: int, outcome: str, latency_s: float | None = None,
+               output_tokens: int = 0, task_id: str | None = None, kind: str | None = None):
+        with self._db() as c:
+            c.execute("INSERT INTO runs (ts, model, task_id, kind, input_tokens, output_tokens, latency_s, outcome) "
+                      "VALUES (?,?,?,?,?,?,?,?)",
+                      (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome))
+        self._cache.pop(model, None)
+
+    def feedback(self, task_id: str, score: float) -> int:
+        with self._db() as c:
+            n = c.execute("UPDATE runs SET score=? WHERE task_id=?", (float(score), task_id)).rowcount
+        self._cache.clear()
+        return n
+
+    def _rows(self, model):
+        with self._db() as c:
+            return c.execute("SELECT * FROM runs WHERE model=? AND ts>? ORDER BY input_tokens",
+                             (model, self.clock() - WINDOW_DAYS * 86400)).fetchall()
+
+    @staticmethod
+    def _ok(r) -> bool:
+        return r["outcome"] == "ok" and (r["score"] is None or r["score"] >= 0.5)
+
+    def bands(self, model: str) -> list:
+        m = self.reg.models.get(model)
+        if not m:
+            return []
+        width = max(1, int(m.context_window * BAND_FRACTION))
+        groups: dict = {}
+        for r in self._rows(model):
+            groups.setdefault(r["input_tokens"] // width, []).append(r)
+        out = []
+        for b in sorted(groups):
+            rs = groups[b]
+            lat = sorted(r["latency_s"] for r in rs if r["latency_s"] is not None)
+            tps = [r["output_tokens"] / r["latency_s"] for r in rs
+                   if r["latency_s"] and r["output_tokens"] and self._ok(r)]
+            sc = [r["score"] for r in rs if r["score"] is not None]
+            out.append({"from_tokens": b * width, "to_tokens": (b + 1) * width, "n": len(rs),
+                        "success_rate": round(sum(self._ok(r) for r in rs) / len(rs), 3),
+                        "p50_latency_s": round(lat[len(lat) // 2], 2) if lat else None,
+                        "p95_latency_s": round(lat[min(len(lat) - 1, int(len(lat) * 0.95))], 2) if lat else None,
+                        "tokens_per_s": round(sum(tps) / len(tps), 1) if tps else None,
+                        "avg_score": round(sum(sc) / len(sc), 2) if sc else None,
+                        "failures": {o: sum(r["outcome"] == o for r in rs) for o in FAILURES
+                                     if any(r["outcome"] == o for r in rs)}})
+        return out
+
+    def by_kind(self, model: str) -> dict:
+        """Quality per task kind: runs, success rate and mean client score."""
+        out: dict = {}
+        for r in self._rows(model):
+            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "scores": []})
+            k["runs"] += 1
+            k["ok"] += self._ok(r)
+            if r["score"] is not None:
+                k["scores"].append(r["score"])
+        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3),
+                    "avg_score": round(sum(v["scores"]) / len(v["scores"]), 2) if v["scores"] else None,
+                    "scored_runs": len(v["scores"])} for k, v in out.items()}
+
+    def ceiling(self, model: str) -> int | None:
+        """Largest input (tokens) the model has handled reliably, or None when there is no evidence."""
+        hit = self._cache.get(model)
+        if hit and self.clock() - hit[0] < 60:
+            return hit[1]
+        val = self._compute(model)
+        self._cache[model] = (self.clock(), val)
+        return val
+
+    def _compute(self, model):
+        rows = self._rows(model)
+        caps = []
+        overflow = [r["input_tokens"] for r in rows if r["outcome"] == "overflow"]
+        if overflow:
+            caps.append(int(min(overflow) * OVERFLOW_MARGIN))
+        if len(rows) >= MIN_TOTAL:
+            solid = [b for b in self.bands(model) if b["n"] >= MIN_BAND]
+            base = solid[:3]
+            if base:
+                n = sum(b["n"] for b in base)
+                baseline = sum(b["success_rate"] * b["n"] for b in base) / n
+                thr = max(FLOOR, baseline - DROP)
+                for i, b in enumerate(solid[len(base):], start=len(base)):
+                    nxt = solid[i + 1] if i + 1 < len(solid) else None
+                    if b["success_rate"] < thr and (nxt is None or nxt["success_rate"] < thr):
+                        caps.append(b["from_tokens"])
+                        break
+        caps = [c for c in caps if c > 0]
+        return min(caps) if caps else None
+
+    def report(self, model: str) -> dict:
+        m = self.reg.models[model]
+        bands = self.bands(model)
+        lat = [b for b in bands if b["p95_latency_s"] and b["n"] >= MIN_BAND]
+        slow = None
+        if len(lat) > 3:
+            base = sum(b["p95_latency_s"] for b in lat[:3]) / 3
+            slow = next((b["from_tokens"] for b in lat[3:] if b["p95_latency_s"] > 4 * base), None)
+        c = self.ceiling(model)
+        return {"model": model, "declared_context_window": m.context_window, "learned_ceiling": c,
+                "effective_context": min(m.context_window, c) if c else m.context_window,
+                "latency_degrades_from": slow, "runs_considered": sum(b["n"] for b in bands),
+                "window_days": WINDOW_DAYS, "bands": bands, "by_kind": self.by_kind(model),
+                "confidence": "none" if not bands else ("low" if sum(b["n"] for b in bands) < MIN_TOTAL else "ok")}

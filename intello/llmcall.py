@@ -5,6 +5,7 @@ replaces the per-provider SDKs and lets the quota gate see rate-limit headers
 (on errors too).
 """
 import os
+import re
 from dataclasses import dataclass, field
 
 import httpx
@@ -21,7 +22,7 @@ class CallResult:
 
 
 class ProviderError(Exception):
-    """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | server | client | network"""
+    """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | no_access (403 for this model only) | server | client | network"""
 
     def __init__(self, kind, status=0, message="", retry_after=None, headers=None):
         super().__init__(f"{kind} ({status}): {message}")
@@ -31,6 +32,10 @@ class ProviderError(Exception):
 
 _OVERFLOW = ("context length", "context_length", "maximum context", "too long", "too many tokens",
              "reduce the length", "exceeds the context", "token limit")
+
+
+# a licence to accept, a gated or restricted model
+_MODEL_403 = re.compile(r"model agreement|(this|the) model|access (to )?(the )?(model|@)|gated")
 
 
 _GONE = ("no longer available", "not found", "does not exist", "deprecated", "decommission", "has been removed",
@@ -63,6 +68,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("no_quota", status, msg, None, h)
     if status == 429:
         return ProviderError("rate_limit", status, msg, ra, h)
+    if status == 403 and _MODEL_403.search(low):   # this model is closed to the account; its other models are fine
+        return ProviderError("no_access", status, msg, None, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now
         return ProviderError("auth", status, msg, None, h)
     if status == 413 and "per minute" in low:       # fits the model, never this account's rate limit

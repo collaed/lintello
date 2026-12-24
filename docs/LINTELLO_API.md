@@ -74,7 +74,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
 | `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |
-| `GET /tasks/{id}/explain` | why a task is still waiting |
+| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit |
 | `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling, quality per kind |
@@ -278,7 +278,7 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 
 `GET /models?available=true&needs=vision&min_tier=medium&context_tokens=60000` returns each model with `declared_context`, `effective_context` (learned), `features`, `accounts` with live `quota`, `observed` statistics and `fits` (could it take that task now-ish). `kind` is `llm` or `http`. Filters are optional.
 
-Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute; `auth` = key rejected, 1 h, or no credit, 24 h; `model_gone` = retired and `no_quota` = no free quota, both 24 h) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
+Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute; `auth` = key rejected, 1 h, or no credit, 24 h; `model_gone` = retired, `no_quota` = no free quota and `no_access` = this model is closed to the account, all 24 h) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
 
 ### 9a. How much can I submit? `GET /capacity`
 

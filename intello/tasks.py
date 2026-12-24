@@ -1031,7 +1031,7 @@ class TaskStore:
             rows.append({"candidate": cand.key, "tier": cand.model.tier, "can_run_now": d.allowed and not waits,
                          "reasons": d.reasons + (["waiting for the group's pinned model (affinity: prefer)"] if waits else []),
                          "retry_at": iso(r["queued_at"] + r["affinity_wait_s"]) if waits else iso(d.wait_until),
-                         "source": d.source,
+                         "source": d.source, "blocking": d.blocking,
                          "fitness": self.perf.fitness(cand.model.name, r["kind"]) if self.perf else None})
             if waits:
                 soonest = min(soonest or 1e18, r["queued_at"] + r["affinity_wait_s"])

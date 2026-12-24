@@ -644,3 +644,43 @@ def test_a_task_no_model_can_take_in_one_minute_is_refused_at_submit_but_a_close
     _, t = e.submit(context_tokens=8520, mode="idle")
     e.run(e.cycle())
     assert view(e, t)["status"] == "done"
+
+
+def test_reasons_say_what_is_left_and_which_limit_blocks():
+    e = env3()
+    c = cand(e, "small")
+    e.gate.observe(c, rpd(8, "22h4m48s"))
+    d = e.gate.check(c, 100, "normal")
+    assert d.reasons == ["8 of 100 requests per day left, the last 20 are reserved for interactive tasks"]
+    assert d.blocking == [{"unit": "requests", "per": "day", "limit": 100.0, "left": 8.0, "needed": 1.0, "kept_free": 20.0,
+                           "refills": "evenly", "source": "header"}]
+    e.t[0] += 20 * 864
+    assert "idle tasks wait until 60 are free" in e.gate.check(c, 100, "idle").reasons[0]
+
+
+CLOSED = ['{"errors":[{"message":"AiError: Model Agreement: Prior to using this model, you must submit the prompt \'agree\'."}]}',
+          '{"errors":[{"message":"AiError: Ai: This account is not allowed to access @cf/x/y-8b."}]}']
+
+
+@pytest.mark.parametrize("body", CLOSED)
+def test_a_403_for_one_model_does_not_park_the_account(body):
+    r = copy.deepcopy(REG3)
+    r["models"]["small2"] = {**r["models"]["small"], "model": "p1-2"}
+    seen = []
+
+    async def reply(c, messages, max_tokens):
+        seen.append(c.model.name)
+        if c.model.name == "small":
+            raise llmcall.classify(403, body, {})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = Env(env=ENV3, reg=r, caller=reply)
+    _, t = e.submit(mode="interactive", max_attempts=1, providers=["p1"])
+    for _ in range(3):
+        e.run(e.cycle())
+    assert view(e, t)["model_used"] == "small2" and view(e, t)["status"] == "done"
+    assert e.gate.held_reason(cand(e, "small")) == "no_access"
+
+
+def test_a_403_for_the_key_still_parks_the_account():
+    assert llmcall.classify(403, '{"error":"Invalid API key"}', {}).kind == "auth"
+    assert llmcall.classify(403, "Forbidden", {}).kind == "auth"

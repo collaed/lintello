@@ -279,7 +279,7 @@ class Worker:
                     s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
                 else:
                     s.fail(tid, "request_too_large", e.message, retryable=False)
-            elif e.kind in ("model_gone", "no_quota"):
+            elif e.kind in ("model_gone", "no_quota", "no_access"):
                 # a retired model (or one with no free quota) is not the task's fault: park it for a day, no attempt used
                 self.gate.hold(cand, now() + 86400, e.kind)
                 if s.canary:            # stays out of matching after the hold, until a canary passes
@@ -293,11 +293,16 @@ class Worker:
                     s.fail(tid, "no_capable_model", f"{cand.model.name} is gone and no other model fits", retryable=False)
             else:
                 if e.kind == "auth":
-                    self.gate.hold(cand, now() + llmcall.auth_hold_seconds(e), "auth", scope="account")
+                    self._park_account(cand, e)
                 self._attempt_failed(tid, "provider_error", str(e), row=row, out=out, cand=cand)
         except Exception as e:  # never let one task kill the worker
             log.warning("task %s crashed", tid, exc_info=True)
             self._attempt_failed(tid, "provider_error", f"{type(e).__name__}: {e}")
+
+    def _park_account(self, cand, e):
+        """Bad key or no credit (401/402/403): park the whole account, and say what the provider answered."""
+        self.gate.hold(cand, self.store.clock() + llmcall.auth_hold_seconds(e), "auth", scope="account")
+        log.warning("account %s parked after %s: %s", cand.account.name, cand.model.name, e)
 
     def _perf(self, cand, row, input_tokens, outcome, latency, out_tokens):
         if self.perf:
@@ -450,7 +455,7 @@ class Worker:
                 if e.kind == "rate_limit":
                     self.gate.hold(cand, now + (e.retry_after or 60), "429")
                 elif e.kind == "auth":   # bad key or no credit (401/402/403): park the whole account
-                    self.gate.hold(cand, now + llmcall.auth_hold_seconds(e), e.kind, scope="account")
+                    self._park_account(cand, e)
 
     # ---- canaries --------------------------------------------------------
     async def run_canary(self):
@@ -483,10 +488,10 @@ class Worker:
                 self.gate.failed(cand, e.retry_after, "429")
                 return
             if e.kind == "auth":
-                self.gate.hold(cand, now + llmcall.auth_hold_seconds(e), "auth", scope="account")
+                self._park_account(cand, e)
                 return
             detail = str(e)
-            if e.kind in ("model_gone", "no_quota"):
+            if e.kind in ("model_gone", "no_quota", "no_access"):
                 self.gate.hold(cand, now + 86400, e.kind)
                 s.canary.record(cand, False, detail, definitive=True)
                 log.warning("canary: %s blocked (%s)", cand.key, e.kind)

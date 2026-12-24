@@ -41,6 +41,7 @@ class Decision:
     wait_until: float | None = None   # earliest time it could pass; None = never / unknown
     reasons: list = field(default_factory=list)
     source: str = "counted"
+    blocking: list = field(default_factory=list)   # the limits in the way, as data
 
 
 def parse_duration(v) -> float | None:
@@ -84,7 +85,7 @@ def fixed_bounds(rule, now: float) -> tuple[float, float]:
     return start, start + rule.window_s
 
 
-UNUSABLE = ("model_gone", "no_quota", "auth")   # hold reasons that waiting does not cure, unlike a 429
+UNUSABLE = ("model_gone", "no_quota", "no_access", "auth")   # hold reasons that waiting does not cure, unlike a 429
 
 
 class Gate:
@@ -323,7 +324,7 @@ class Gate:
         ok, until, why = self.pacer.check(cand.key, mode, now)
         if not ok:
             return Decision(False, until, [why])
-        waits, reasons, source = [], [], "counted"
+        waits, reasons, source, blocking = [], [], "counted", []
         impossible = False
         for rule, scope in self._rules(cand):
             st = self._state(cand, rule, scope, now)
@@ -344,13 +345,16 @@ class Gate:
                 floor = 0.0  # token buckets refill within a minute; no reserve needed
             if need > rule.amount:
                 impossible = True
-                reasons.append(f"needs {need:.0f} {rule.unit} but limit is {rule.amount:.0f}/{rule.mode}")
+                reasons.append(f"one call of {need:.0f} tokens is over the limit of {rule.amount:.0f} tokens per {_per(rule)}")
+                blocking.append(_blocking(rule, st, need, 0))
                 continue
             if st["remaining"] - need < floor:
                 when = self._free_at(rule, st, rule.amount - need - floor, now)
                 waits.append(when) if when else None
-                reasons.append(f"{rule.unit} budget {st['remaining']:.0f}/{rule.amount:.0f} at the "
-                               f"{'interactive reserve' if floor else 'limit'}")
+                reasons.append(f"{max(0, st['remaining']):.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left"
+                               + (f", the last {floor:.0f} are reserved for interactive tasks" if floor else
+                                  f", this call needs {need:.0f}" if rule.unit == "tokens" else ""))
+                blocking.append(_blocking(rule, st, need, floor))
                 continue
             if mode == "idle":
                 frac = st["remaining"] / rule.amount
@@ -361,11 +365,13 @@ class Gate:
                     # wait until the window has refilled / reset enough
                     when = self._free_at(rule, st, rule.amount - max(thr * rule.amount, need + floor), now)
                     waits.append(when) if when else None
-                    reasons.append(f"{frac:.0%} free is below the idle threshold {thr:.0%}")
+                    reasons.append(f"{st['remaining']:.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left; "
+                                   f"idle tasks wait until {thr * rule.amount:.0f} are free")
+                    blocking.append(_blocking(rule, st, need, thr * rule.amount))
         if impossible:
-            return Decision(False, None, reasons, source)
+            return Decision(False, None, reasons, source, blocking)
         if reasons:
-            return Decision(False, max(waits) if waits else None, reasons, source)
+            return Decision(False, max(waits) if waits else None, reasons, source, blocking)
         return Decision(True, None, [], source)
 
     def snapshot(self, now=None) -> list:
@@ -388,6 +394,18 @@ class Gate:
                         "held_reason": self.held_reason(cand, now),
                         "pacing": self.pacer.state(cand.key, now), "rules": rules})
         return out
+
+
+def _per(rule) -> str:
+    return {60: "minute", 3600: "hour", 86400: "day", 30 * 86400: "month"}.get(int(rule.window_s), f"{rule.window_s:.0f} s")
+
+
+def _blocking(rule, st, need, keep) -> dict:
+    """`keep`: what must stay free after the call (interactive reserve, or the idle threshold)."""
+    return {"unit": rule.unit, "per": _per(rule), "limit": rule.amount, "left": round(max(0.0, st["remaining"]), 1),
+            "needed": need, "kept_free": round(keep, 1), "refills": "evenly" if st.get("rate") else
+            {"fixed": "all at once at the reset time", "rolling": "as earlier calls leave the window"}.get(rule.mode),
+            "source": st["source"]}
 
 
 def _num(v):

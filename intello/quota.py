@@ -351,7 +351,9 @@ class Gate:
                 blocking.append(_blocking(rule, st, need, 0))
                 continue
             if st["remaining"] - need < floor:
-                when = self._free_at(rule, st, rule.amount - need - floor, now)
+                # idle must also clear its own, higher threshold: do not promise the earlier time
+                keep = max(need + floor, self.threshold * rule.amount) if mode == "idle" and rule.mode == "rolling" else need + floor
+                when = self._free_at(rule, st, rule.amount - keep, now)
                 waits.append(when) if when else None
                 reasons.append(f"{max(0, st['remaining']):.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left"
                                + (f", the last {floor:.0f} are reserved for interactive tasks" if floor else

@@ -700,3 +700,17 @@ def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
     assert "on hold after 429 until 20" in line()
     e.store.cancel(cid, t["task_id"])
     assert line() is None
+
+
+@pytest.mark.parametrize("mode,calls_back", [("interactive", 0), ("normal", 11), ("idle", 50)])
+def test_the_promised_time_is_when_the_call_really_passes(mode, calls_back):
+    e = env3()
+    c = cand(e, "small")
+    e.gate.observe(c, rpd(10, "21h36m"))
+    d = e.gate.check(c, 1, mode)
+    if calls_back == 0:
+        assert d.allowed
+        return
+    assert abs(d.wait_until - (T0 + calls_back * 864)) < 1
+    e.t[0] = d.wait_until + 1
+    assert e.gate.check(c, 1, mode).allowed

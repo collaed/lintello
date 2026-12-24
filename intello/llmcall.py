@@ -21,7 +21,7 @@ class CallResult:
 
 
 class ProviderError(Exception):
-    """kind: rate_limit | context_overflow | auth (401/402/403) | server | client | network"""
+    """kind: rate_limit | context_overflow | auth (401/402/403) | model_gone (404/410) | server | client | network"""
 
     def __init__(self, kind, status=0, message="", retry_after=None, headers=None):
         super().__init__(f"{kind} ({status}): {message}")
@@ -31,6 +31,10 @@ class ProviderError(Exception):
 
 _OVERFLOW = ("context length", "context_length", "maximum context", "too long", "too many tokens",
              "reduce the length", "exceeds the context", "token limit")
+
+
+_GONE = ("no longer available", "not found", "does not exist", "deprecated", "decommission", "has been removed",
+         "retired", "unknown model")
 
 
 def classify(status: int, body: str, headers: dict) -> ProviderError:
@@ -44,6 +48,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("auth", status, msg, None, h)
     if status in (400, 413, 422) and any(t in low for t in _OVERFLOW):
         return ProviderError("context_overflow", status, msg, None, h)
+    if status in (404, 410) and any(t in low for t in _GONE):   # the model itself is gone, not this request
+        return ProviderError("model_gone", status, msg, None, h)
     if status >= 500:
         return ProviderError("server", status, msg, ra, h)
     return ProviderError("client", status, msg, None, h)

@@ -175,6 +175,55 @@ def test_5xx_counts_attempts_then_fails():
     assert v["status"] == "failed" and v["error"]["code"] == "provider_error" and v["attempts"] == 2
 
 
+def test_a_retired_model_is_parked_and_the_task_moves_on_without_an_attempt():
+    seen = []
+
+    async def caller(cand, messages, max_tokens):
+        seen.append(cand.model.name)
+        if cand.model.name == "tiny":
+            raise llmcall.classify(404, '{"error": "models/tiny-1 is no longer available to new users"}', {})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit()
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 60
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    tiny = [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]
+    assert v["status"] == "done" and v["model_used"] == "big" and v["attempts"] == 1
+    assert e.gate.held_until(tiny) > T0 + 80000 and seen.count("tiny") == 1
+
+
+def test_a_retired_model_with_no_alternative_fails_cleanly():
+    async def caller(cand, messages, max_tokens):
+        raise llmcall.classify(404, "model does not exist", {})
+    e = Env(caller=caller, reg={**REG, "models": {"big": REG["models"]["big"]}})
+    _, t = e.submit()
+    e.run(e.cycle())
+    v = e.store.get(e.client["client_id"], t["task_id"])
+    assert v["status"] == "failed" and v["error"]["code"] == "no_capable_model"
+
+
+def test_a_plain_404_on_the_request_is_still_an_attempt():
+    assert llmcall.classify(404, "route not allowed", {}).kind == "client"
+
+
+def test_a_server_error_moves_the_next_attempt_to_another_model():
+    seen = []
+
+    async def caller(cand, messages, max_tokens):
+        seen.append(cand.model.name)
+        if len(seen) == 1:
+            raise llmcall.ProviderError("server", 503, "down")
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit()
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 100
+    assert len(seen) == 2 and seen[0] != seen[1]
+
+
 def test_context_overflow_rematches_to_larger_window_else_fails():
     async def caller(cand, messages, max_tokens):
         raise llmcall.ProviderError("context_overflow", 400, "too long")

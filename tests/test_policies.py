@@ -576,3 +576,71 @@ def test_a_score_belongs_to_the_run_that_gave_the_answer():
     e.perf.record("mid", 100, "ok", 1.0, 5, "t1", "write")
     assert e.perf.feedback("t1", 1.0) == 1
     assert e.perf.by_kind("small")["write"]["scored_runs"] == 0 and e.perf.by_kind("mid")["write"]["scored_runs"] == 1
+
+
+# ---- Groq-style limits: a leaky bucket, and one call over the per-minute token limit ----------------
+def rpd(remaining, reset):
+    return {"x-ratelimit-remaining-requests": str(remaining), "x-ratelimit-reset-requests": reset}
+
+
+def test_a_daily_limit_that_refills_evenly_gives_calls_back_before_its_reset_time():
+    from intello import capacity
+    e = env3()                                                  # small: 100 requests a day
+    c = cand(e, "small")
+    e.gate.observe(c, rpd(6, "22h33m36s"))                      # 94 used x 864 s: "reset" is when it is full again
+    assert not e.gate.check(c, 1, "normal").allowed             # below the 20 % reserve
+    d = e.gate.check(c, 1, "normal")
+    assert abs(d.wait_until - (T0 + 15 * 864)) < 1              # 21 are needed: 15 more, one per 864 s
+    left = capacity.candidate_calls(e.gate, None, c, 86400, 1000, T0)[0]
+    assert abs(left - 106) < 1
+    e.t[0] += 15 * 864 + 1
+    assert e.gate.check(c, 1, "normal").allowed
+    e.gate.record(c, 10, "normal")
+    assert not e.gate.check(c, 1, "normal").allowed             # our own use is still subtracted
+
+
+def test_other_reset_headers_keep_their_meaning():
+    e = env3()
+    c = cand(e, "small")
+    e.gate.observe(c, rpd(0, "10m"))                            # not an evenly refilling bucket
+    assert abs(e.gate.check(c, 1, "interactive").wait_until - (T0 + 600)) < 1
+
+
+def test_a_429_waits_for_the_limit_that_was_hit_not_for_the_day_to_refill():
+    def ra(**h):
+        return llmcall.classify(429, "slow down", {k.replace("_", "-"): v for k, v in h.items()}).retry_after
+    day = dict(x_ratelimit_remaining_requests="73", x_ratelimit_reset_requests="6h28m48s")
+    assert ra(**day) is None and ra(retry_after="0", **day) == 1 and ra(retry_after="24", **day) == 24
+    assert ra(x_ratelimit_remaining_tokens="0", x_ratelimit_reset_tokens="38s", **day) == 38
+    assert ra(x_ratelimit_remaining_requests="0", x_ratelimit_reset_requests="10m") == 600
+
+
+TOO_LARGE = ('{"error":{"message":"Request too large for model `m` on input tokens per minute (ITPM): Limit 7000, '
+             'Requested 7015, please reduce your message size and try again."}}')
+
+
+def test_a_request_over_the_rate_limit_moves_on_at_once_and_fails_clearly_when_nothing_fits():
+    async def reply(c, messages, max_tokens):
+        if c.model.name != "big":
+            raise llmcall.classify(413, TOO_LARGE, {"retry-after": "1"})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = env3(caller=reply)
+    _, t = e.submit(mode="interactive", max_attempts=1)
+    for _ in range(3):
+        e.run(e.cycle())
+    assert (view(e, t)["status"], view(e, t)["model_used"]) == ("done", "big")
+    _, t = e.submit(key=None, mode="interactive", models=["small"])
+    e.run(e.cycle())
+    assert view(e, t)["error"]["code"] == "request_too_large" and view(e, t)["attempts"] == 1
+
+
+def test_a_task_no_model_can_take_in_one_minute_is_refused_at_submit_but_a_close_call_is_tried():
+    r = copy.deepcopy(REG3)
+    for m in r["models"].values():
+        m["limits"] = [{"unit": "tokens", "amount": 8000, "per": "minute", "mode": "rolling"}]
+    e = Env(env=ENV3, reg=r)
+    x = err(e, context_tokens=12000)
+    assert x.status == 422 and x.body["error"]["failed_constraint"] == "tokens_per_minute"
+    _, t = e.submit(context_tokens=8520, mode="idle")
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "done"

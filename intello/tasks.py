@@ -854,6 +854,9 @@ class TaskStore:
             if not self.reg.capable(needs, mt, r["context_tokens"], r["max_cost_usd"], out, r["min_context"],
                                     cands=[other]):
                 continue
+            if (self.reg.filter_reason(self._filters(r), other) or (self.canary and self.canary.blocked(other))
+                    or (r["affinity"] == "require" and self._pin(r) not in (None, other.model.name))):
+                continue                 # not an alternative for this task
             oc = self.perf.ceiling(other.model.name)
             if not oc or r["context_tokens"] - out <= oc:
                 return True

@@ -27,6 +27,8 @@ def _rule_calls(rule, st, within, tpc, now):
     if rule.mode == "fixed":
         nr = st.get("next_reset") or end + 1
         return per(rem + (0 if nr > end else (1 + int((end - nr) / W)) * A))
+    if st.get("rate"):                                             # leaky bucket: refills evenly
+        return per(rem + st["rate"] * within)
     freed = sum(u for ts, u in st["rows"] if ts + W <= end)        # rolling: old use leaves the window
     return per(rem + freed + A * max(0.0, within - W) / W)
 

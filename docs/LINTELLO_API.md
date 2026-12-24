@@ -135,9 +135,9 @@ Resubmitting after an ack: an acked task keeps its `key`, so a client that wants
  "not_before": null, "expires_at": null, "acked": false}
 ```
 
-`status`: `queued`, `running`, `done`, `failed`, `expired`, `cancelled`. `result` is `{"text": …}`, `{"json": …}` or `{"http": …}`. On failure `error` is `{"code", "message", "retryable"}` with `code` one of `context_overflow`, `provider_error`, `invalid_output`, `expired`. Results over 64 KB are not inlined in feed/callback bodies: they carry `result_url` instead (fetch it with the same client header).
+`status`: `queued`, `running`, `done`, `failed`, `expired`, `cancelled`. `result` is `{"text": …}`, `{"json": …}` or `{"http": …}`. On failure `error` is `{"code", "message", "retryable"}` with `code` one of `context_overflow`, `provider_error`, `invalid_output`, `request_too_large`, `no_capable_model`, `pinned_model_unavailable`, `expired`. Results over 64 KB are not inlined in feed/callback bodies: they carry `result_url` instead (fetch it with the same client header).
 
-**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 5xx or network error: one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. Invalid JSON/schema: one immediate stricter retry, then an attempt, on another model when there is one. Empty answer: usually a model that spent `max_tokens` on reasoning, so it is asked again with 2000 tokens more, and Lintello remembers that for the model (`output.max_tokens` is meant for the answer; `usage.output_tokens` can therefore be higher). Still empty: another model tries at once, no attempt used, at most twice. Service restart: running tasks go back to `queued`; nothing is lost.
+**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 5xx or network error: one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. One call over a provider's per-minute token limit (`413`): another model at once, no attempt used; if none is left, `failed` with `request_too_large` (split the input). Invalid JSON/schema: one immediate stricter retry, then an attempt, on another model when there is one. Empty answer: usually a model that spent `max_tokens` on reasoning, so it is asked again with 2000 tokens more, and Lintello remembers that for the model (`output.max_tokens` is meant for the answer; `usage.output_tokens` can therefore be higher). Still empty: another model tries at once, no attempt used, at most twice. Service restart: running tasks go back to `queued`; nothing is lost.
 
 ### 5a. Where the text may go: providers, models and data policy
 
@@ -284,7 +284,7 @@ Each account entry also gives `held_until` with its `held_reason` (`429` = busy 
 
 `GET /api/v1/capacity?within=3600&tokens_per_call=1500` forecasts the calls the free tiers can serve in the next `within` seconds (60 s to 7 days), per tier and per model:
 
-* `calls`: what the limits allow (smallest of the request and token limits, rolling windows giving units back as they leave, fixed windows refilling at their reset time, intervals ticking; a hold, the adaptive back-off's safe interval and one-call-at-a-time cap it further). `limited_by` says which limit binds.
+* `calls`: what the limits allow (smallest of the request and token limits, rolling windows giving units back as they leave, limits that refill evenly such as Groq's one request per 14.4 minutes, fixed windows refilling at their reset time, intervals ticking; a hold, the adaptive back-off's safe interval and one-call-at-a-time cap it further). `limited_by` says which limit binds.
 * `committed`: queued work of **all clients**, assigned the way the matcher assigns it (cheapest sufficient model first), so two clients do not plan on the same slack.
 * `free`: `calls - committed`, also limited by what is left of an account's shared budget. Models of one account share its budget, so per-model and per-tier figures are each a maximum and must not be added up; `totals` counts every account once. `totals.queued_not_covered` is queued work the horizon cannot cover.
 * `by_provider`: the same per provider, with its declared `trains_on_inputs`; these figures do add up to `totals`.
@@ -321,7 +321,7 @@ HTTP body: `{"error": {"code", "message", …}}`.
 | 409 | `key_conflict` · `task_running` · `not_queued` · `not_final` | idempotency conflict; cannot change/cancel a running task |
 | 413 | `input_too_large` · `batch_too_large` | use `input.ref`; max 500 per batch |
 | 422 | `invalid_task` | field error (message says which) |
-| 422 | `no_capable_model` | nothing configured can ever serve it; body has `failed_constraint` (`needs`, `min_tier`, `context_tokens`, `max_cost_usd`) and `closest_model` |
+| 422 | `no_capable_model` | nothing configured can ever serve it; body has `failed_constraint` (`needs`, `min_tier`, `context_tokens`, `tokens_per_minute`, `max_cost_usd`) and `closest_model` |
 | 422 | `unknown_upstream` · `input_ref_unsafe` · `callback_url_unsafe` · `invalid_cursor` | |
 | 429 | `client_cap` | your daily task cap (if one was set) |
 

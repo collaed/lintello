@@ -256,8 +256,8 @@ class Worker:
             if e.headers:
                 self.gate.observe(cand, e.headers)
             est = max(1, row["context_tokens"] - out["max_tokens"])
-            if e.kind in ("context_overflow", "server", "network"):
-                self._perf(cand, row, est, {"context_overflow": "overflow", "server": "server",
+            if e.kind in ("context_overflow", "too_large", "server", "network"):
+                self._perf(cand, row, est, {"context_overflow": "overflow", "too_large": "overflow", "server": "server",
                                             "network": "timeout"}[e.kind], None, 0)
             if e.kind in ("rate_limit", "server", "network"):
                 self.gate.failed(cand, e.retry_after if e.kind == "rate_limit" else None,
@@ -274,6 +274,11 @@ class Worker:
                                   min_context=cand.model.context_window + 1)
                 else:
                     s.fail(tid, "context_overflow", e.message, retryable=False)
+            elif e.kind == "too_large":       # waiting never helps: another model, or tell the client to split
+                if self._others_left(row, out, cand):
+                    s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
+                else:
+                    s.fail(tid, "request_too_large", e.message, retryable=False)
             elif e.kind in ("model_gone", "no_quota"):
                 # a retired model (or one with no free quota) is not the task's fault: park it for a day, no attempt used
                 self.gate.hold(cand, now() + 86400, e.kind)

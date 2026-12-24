@@ -8,6 +8,7 @@ import os
 from dataclasses import dataclass, field
 
 TIERS = {"lite": 0, "medium": 1, "large": 2}
+TOKEN_ESTIMATE_SLACK = 1.25   # context_tokens is an estimate, usually high: let a provider decide a close call
 PERIOD_S = {"minute": 60, "hour": 3600, "day": 86400, "month": 30 * 86400}
 
 DEFAULT_PATH = os.environ.get(
@@ -90,6 +91,12 @@ class Candidate:
     def key(self) -> str:
         return f"{self.account.name}/{self.model.name}"
 
+    @property
+    def max_call_tokens(self) -> float:
+        """The most one call may use: the smallest token limit of any window, model or account."""
+        return min((r.amount for r in self.model.rules + self.account.rules if r.unit == "tokens" and r.mode != "interval"),
+                   default=float("inf"))
+
 
 @dataclass
 class Registry:
@@ -124,6 +131,8 @@ class Registry:
                 continue
             if context_tokens > m.context_window or m.context_window < min_context:
                 continue
+            if context_tokens > c.max_call_tokens * TOKEN_ESTIMATE_SLACK:
+                continue
             if m.paid and m.est_cost(max(0, context_tokens - out_tokens), out_tokens) > max_cost_usd:
                 continue
             res.append(c)
@@ -137,9 +146,13 @@ class Registry:
             ("needs", lambda m: need <= m.features),
             ("min_tier", lambda m: TIERS[m.tier] >= TIERS[min_tier]),
             ("context_tokens", lambda m: context_tokens <= m.context_window),
+            ("tokens_per_minute", lambda m: context_tokens <= roomiest[m.name] * TOKEN_ESTIMATE_SLACK),
             ("max_cost_usd", lambda m: not m.paid or m.est_cost(context_tokens, 0) <= max_cost_usd),
         ]
         pool = list({c.model.name: c.model for c in cands}.values())
+        roomiest = {}
+        for c in cands:
+            roomiest[c.model.name] = max(roomiest.get(c.model.name, 0), c.max_call_tokens)
         for name, ok in steps:
             nxt = [m for m in pool if ok(m)]
             if not nxt:
@@ -228,6 +241,8 @@ def _detail(name, need, min_tier, ctx, closest):
         return f"no model reaches tier {min_tier}"
     if name == "context_tokens":
         return f"{ctx} tokens exceed every context window (largest {closest.context_window})"
+    if name == "tokens_per_minute":
+        return f"one call of {ctx} tokens is over the token limit of every model that is otherwise suitable; split the input"
     return "every eligible model is paid and max_cost_usd is too low"
 
 

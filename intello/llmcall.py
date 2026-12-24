@@ -21,7 +21,7 @@ class CallResult:
 
 
 class ProviderError(Exception):
-    """kind: rate_limit | context_overflow | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | server | client | network"""
+    """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | server | client | network"""
 
     def __init__(self, kind, status=0, message="", retry_after=None, headers=None):
         super().__init__(f"{kind} ({status}): {message}")
@@ -42,10 +42,22 @@ def auth_hold_seconds(e: "ProviderError") -> int:
     return 86400 if e.status == 402 else 3600
 
 
+def _retry_after(h: dict) -> float | None:
+    """The provider's wait. The reset headers count only for the limit that is exhausted: `reset-requests` alone can be
+    the time until the daily limit is completely full again, hours away while calls are still free."""
+    ra = parse_duration(h.get("retry-after"))
+    if ra is not None:
+        return max(ra, 1.0)
+    for unit in ("requests", "tokens"):
+        if h.get(f"x-ratelimit-remaining-{unit}") in ("0", "0.0"):
+            return parse_duration(h.get(f"x-ratelimit-reset-{unit}"))
+    return None
+
+
 def classify(status: int, body: str, headers: dict) -> ProviderError:
     low = body.lower()
     h = {k.lower(): v for k, v in headers.items()}
-    ra = parse_duration(h.get("retry-after")) or parse_duration(h.get("x-ratelimit-reset-requests"))
+    ra = _retry_after(h)
     msg = body[:300]
     if status == 429 and not ra and "limit: 0" in low:   # the model has no free quota at all: waiting will not help
         return ProviderError("no_quota", status, msg, None, h)
@@ -53,6 +65,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("rate_limit", status, msg, ra, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now
         return ProviderError("auth", status, msg, None, h)
+    if status == 413 and "per minute" in low:       # fits the model, never this account's rate limit
+        return ProviderError("too_large", status, msg, None, h)
     if status in (400, 413, 422) and any(t in low for t in _OVERFLOW):
         return ProviderError("context_overflow", status, msg, None, h)
     if status in (404, 410) and any(t in low for t in _GONE):   # the model itself is gone, not this request

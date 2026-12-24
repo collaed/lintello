@@ -28,6 +28,7 @@ from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
 from .pacer import Pacer
+from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
 KEEP_S = 32 * 86400  # longest window (month) plus slack
@@ -226,7 +227,11 @@ class Gate:
             return c.execute(q + " ORDER BY ts", a).fetchall()
 
     def _header_remaining(self, cand, rule, scope, now):
-        """Provider-reported remaining for this rule, adjusted for use since, or None."""
+        """(remaining, reset time, refill rate) as reported by the provider, adjusted for use since, or None.
+
+        Some providers (Groq) run a leaky bucket: the limit refills evenly and the reported reset is the time until it
+        is *full*, not until the next call. The numbers show it: reset == used / limit * window. Such a reading gets a
+        refill rate (units per second) and stays valid for a whole window."""
         if rule.mode == "interval":
             return None
         with self._db() as c:
@@ -247,12 +252,18 @@ class Gate:
             rem, reset = o["remaining_tokens"], o["reset_tokens_at"]
         if reset is None:
             reset = o["observed_at"] + HEADER_TTL_S   # provider sent no reset time: do not trust it for long
-        if rem is None or now >= reset:
+        rate = rule.amount / rule.window_s
+        full_in = reset - o["observed_at"]
+        bucket = (rem is not None and rule.mode == "rolling" and rem < rule.amount
+                  and abs(full_in - (rule.amount - rem) / rate) <= 0.01 * full_in + 1)
+        if rem is None or now >= (o["observed_at"] + rule.window_s if bucket else reset):
             return None
         used_since = self._rows(cand.account.name, scope, o["observed_at"])
         spent = len([r for r in used_since if r["ts"] > o["observed_at"]]) if rule.unit == "requests" \
             else sum(r["tokens"] for r in used_since if r["ts"] > o["observed_at"])
-        return max(0.0, rem - spent), reset
+        if bucket:
+            rem = min(rule.amount, rem + (now - o["observed_at"]) * rate)
+        return max(0.0, rem - spent), reset, rate if bucket else None
 
     def _state(self, cand, rule, scope, now) -> dict:
         """Used / remaining / next time capacity returns for one rule."""
@@ -272,17 +283,20 @@ class Gate:
         units = [1 if rule.unit == "requests" else r["tokens"] for r in rows]
         used = float(sum(units))
         remaining = rule.amount - used
-        source, refill = "counted", nxt
+        source, refill, rate = "counted", nxt, None
         hr = self._header_remaining(cand, rule, scope, now)
         if hr is not None:   # a live provider reading is in play; the lower of it and our count wins
-            source = "header"
-            if hr[0] < remaining:
+            source, rate = "header", hr[2]
+            if rate:             # the provider's own bucket knows more than our count: also what others used the key for
+                remaining = hr[0]
+                refill = now + (1 - remaining % 1) / rate if remaining < rule.amount else None
+            elif hr[0] < remaining:
                 remaining, refill = hr[0], hr[1] if hr[1] else refill
         if rule.mode == "rolling" and refill is None and rows:
             refill = rows[0]["ts"] + rule.window_s
         return {"amount": rule.amount, "used": rule.amount - remaining, "remaining": remaining,
                 "next_refill": refill, "source": source, "rows": list(zip((r["ts"] for r in rows), units)),
-                "start": start, "next_reset": nxt}
+                "start": start, "next_reset": nxt, "rate": rate}
 
     def _free_at(self, rule, st, cap, now):
         """Earliest time `used` <= cap (i.e. enough room for the call), or None."""
@@ -291,6 +305,8 @@ class Gate:
         if cap < 0:
             return None
         used = st["amount"] - st["remaining"]
+        if st.get("rate"):
+            return now + max(0.0, used - cap) / st["rate"]
         if rule.mode == "rolling" and st["source"] == "counted":
             for ts, u in st["rows"]:
                 used -= u
@@ -321,6 +337,8 @@ class Gate:
                     reasons.append(f"interval {rule.window_s:.0f}s not elapsed")
                 continue
             need = 1.0 if rule.unit == "requests" else float(tokens)
+            if rule.amount < need <= rule.amount * TOKEN_ESTIMATE_SLACK:
+                need = rule.amount       # `tokens` is an estimate: let the provider decide a close call, on a full window
             floor = 0.0 if mode == "interactive" else self.reserve * rule.amount
             if mode != "interactive" and rule.unit == "tokens":
                 floor = 0.0  # token buckets refill within a minute; no reserve needed

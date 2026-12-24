@@ -684,3 +684,19 @@ def test_a_403_for_one_model_does_not_park_the_account(body):
 def test_a_403_for_the_key_still_parks_the_account():
     assert llmcall.classify(403, '{"error":"Invalid API key"}', {}).kind == "auth"
     assert llmcall.classify(403, "Forbidden", {}).kind == "auth"
+
+
+def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
+    e = env3()
+    e.gate.observe(cand(e, "small"), rpd(8, "22h4m48s"))
+    _, t = e.submit(mode="normal", models=["small"])
+    cid = e.client["client_id"]
+    line = lambda: e.store.waiting(cid, view(e, t))
+    assert line() is None
+    e.t[0] += tasks.WAITING_AFTER_S
+    assert line().startswith("no eligible model has a free slot until ")
+    assert "first in line a1/small: 10 of 100 requests per day left, the last 20 are reserved" in line()
+    e.gate.hold(cand(e, "small"), e.t[0] + 600, "429")
+    assert "on hold after 429 until 20" in line()
+    e.store.cancel(cid, t["task_id"])
+    assert line() is None

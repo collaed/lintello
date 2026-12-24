@@ -29,6 +29,7 @@ BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
 PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
+WAITING_AFTER_S = 1800   # a task queued this long says why in its own view ("waiting")
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
 
@@ -1056,6 +1057,18 @@ class TaskStore:
                                "prefer_wait_ends": iso(r["queued_at"] + (r["affinity_wait_s"] or 0))
                                if r["affinity"] == "prefer" else None}
         return out
+
+    def waiting(self, client_id: str, view: dict) -> str | None:
+        """One line for a client that only polls: what a task queued for WAITING_AFTER_S or longer is waiting for."""
+        start = max(parse_ts(view["queued_at"]), parse_ts(view["not_before"]) or 0)
+        if view["status"] != "queued" or self.clock() - start < WAITING_AFTER_S:
+            return None
+        x = self.explain(client_id, view["task_id"])
+        rows = [r for r in x["candidates"] if r["reasons"]]
+        if not rows or any(r["can_run_now"] for r in x["candidates"]):
+            return x["summary"]
+        first = min(rows, key=lambda r: r["retry_at"] or "9")
+        return f"{x['summary']}; first in line {first['candidate']}: {'; '.join(first['reasons'])}"
 
     def purge(self):
         now = self.clock()

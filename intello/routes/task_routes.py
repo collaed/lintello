@@ -144,10 +144,12 @@ async def unpin_group(group: str, request: Request):
 
 @router.get("/tasks/{task_id}")
 async def get_task(task_id: str, request: Request):
-    t = _store().get(_client(request)["client_id"], task_id)
+    c = _client(request)
+    t = _store().get(c["client_id"], task_id)
     if not t:
         raise TaskError(404, "not_found", "no such task")
-    return t
+    why = _store().waiting(c["client_id"], t)
+    return {**t, "waiting": why} if why else t
 
 
 @router.get("/tasks/{task_id}/content")

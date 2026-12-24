@@ -320,7 +320,9 @@ class Gate:
         now = self.clock() if now is None else now
         hold = self.held_until(cand, now)
         if hold:
-            return Decision(False, hold, [f"held until {hold:.0f} (provider back-off)"])
+            return Decision(False, hold, [
+                f"on hold after {self.held_reason(cand, now) or 'an error'} until "
+                f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(hold))}"])
         ok, until, why = self.pacer.check(cand.key, mode, now)
         if not ok:
             return Decision(False, until, [why])

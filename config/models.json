@@ -47,6 +47,11 @@
    "base_url": "https://openrouter.ai/api/v1",
    "data_policy": {
     "trains_on_inputs": "unknown"
+   },
+   "request_defaults": {
+    "reasoning": {
+     "max_tokens": 1000
+    }
    }
   },
   "nvidia": {
@@ -798,7 +803,12 @@
     "vision"
    ],
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   }
   },
   "llama-4-scout@cf": {
    "provider": "cloudflare",
@@ -846,7 +856,12 @@
     "tools"
    ],
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   }
   },
   "llama-3.3-70b@cf": {
    "provider": "cloudflare",
@@ -1204,7 +1219,10 @@
    "limits": [],
    "limits_source": "account",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_budget": 1000
+   }
   },
   "nemotron-3.5-lightning@nv": {
    "provider": "nvidia",
@@ -1224,7 +1242,10 @@
    "limits": [],
    "limits_source": "account",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_budget": 1000
+   }
   },
   "nemotron-3-nano-omni@nv": {
    "provider": "nvidia",
@@ -1245,7 +1266,10 @@
    "limits": [],
    "limits_source": "account",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_budget": 1000
+   }
   },
   "qwen4-35b-a3b@nv": {
    "provider": "nvidia",

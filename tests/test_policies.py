@@ -1249,3 +1249,12 @@ def test_performance_per_kind_shows_latency_and_answer_size():
     e.perf.record("small", 100, "empty", 5, 50, "t9", "write", chars=0)
     k = e.perf.by_kind("small")["write"]
     assert (k["p50_latency_s"], k["p95_latency_s"], k["p50_answer_chars"], k["empty"]) == (20, 90, 200, 1)
+
+
+def test_a_provider_can_set_request_defaults_for_all_its_models():
+    r = copy.deepcopy(REG3)
+    r["providers"]["p1"]["request_defaults"] = {"reasoning": {"max_tokens": 1000}, "a": 1}
+    r["models"]["small"]["request_defaults"] = {"a": 2}
+    e = Env(env=ENV3, reg=r)
+    assert cand(e, "small").model.request_defaults == {"reasoning": {"max_tokens": 1000}, "a": 2}
+    assert cand(e, "mid").model.request_defaults == {}

@@ -278,7 +278,7 @@ def load(path: str = None) -> Registry:
             feats.add("json")  # delivered by Intello: schema validation + one retry
         models[n] = Model(n, m["provider"], m["model"], m["tier"], int(m["context_window"]),
                           int(m.get("max_output_tokens") or 4096), frozenset(feats), tuple(m["accounts"]),
-                          tuple(Rule.parse(r) for r in m.get("limits", [])), dict(m.get("request_defaults", {})),
+                          tuple(Rule.parse(r) for r in m.get("limits", [])), {**raw["providers"][m["provider"]].get("request_defaults", {}), **m.get("request_defaults", {})},
                           float(m.get("cost_per_1k_input", 0)), float(m.get("cost_per_1k_output", 0)),
                           probation=bool(m.get("probation", False)))
     upstreams = {}

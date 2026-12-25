@@ -236,7 +236,8 @@ class Worker:
                                         min(out["max_tokens"] + self.headroom.get(cand.model.name, 0) + more,
                                             max(out["max_tokens"], cand.model.max_output_tokens)), **extra)
                 lat = time.monotonic() - t0
-                self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers)
+                self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers,
+                                 out_tokens=res.output_tokens or None)
                 self.gate.succeeded(cand)
                 ok, parsed = parse_output(res.content, out)
                 blank = not strip_reasoning(res.content).strip()
@@ -336,7 +337,7 @@ class Worker:
         s.sweep_pinned(now)
         queued = s._queued(now)
         recent = s._recent_runs(now)
-        cands = sorted(self.reg.candidates(self.env), key=lambda c: TIERS[c.model.tier])  # small models first
+        cands = sorted(self.reg.candidates(self.env), key=lambda c: (TIERS[c.model.tier], c.credits(1000)))  # small, then cheap models first
         for cand in cands:
             acct = cand.account
             if self.busy.get(acct.name, 0) >= acct.max_concurrency:
@@ -477,7 +478,7 @@ class Worker:
             r = await asyncio.wait_for(self.caller(cand, build_messages(canary.PROMPT, None, canary.OUTPUT),
                                                    canary.OUTPUT["max_tokens"]), CANARY_TIMEOUT_S)
             tok = (r.input_tokens, r.output_tokens)
-            self.gate.record(cand, sum(tok) or canary.TOKENS, "idle", r.headers)
+            self.gate.record(cand, sum(tok) or canary.TOKENS, "idle", r.headers, out_tokens=tok[1] or None)
             self.gate.succeeded(cand)
             parsed_ok, parsed = parse_output(r.content, canary.OUTPUT)
             ok = parsed_ok and parsed["json"] == canary.EXPECTED

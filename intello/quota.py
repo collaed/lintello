@@ -119,6 +119,8 @@ class Gate:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, model TEXT NOT NULL,
                 ts REAL NOT NULL, tokens INTEGER NOT NULL, mode TEXT NOT NULL)""")
             c.execute("CREATE INDEX IF NOT EXISTS usage_acct ON usage(account, ts)")
+            if "credits" not in {r["name"] for r in c.execute("PRAGMA table_info(usage)")}:
+                c.execute("ALTER TABLE usage ADD COLUMN credits REAL DEFAULT 0")
             c.execute("""CREATE TABLE IF NOT EXISTS holds (
                 account TEXT NOT NULL, model TEXT NOT NULL, until REAL NOT NULL, reason TEXT,
                 PRIMARY KEY (account, model))""")
@@ -129,11 +131,12 @@ class Gate:
                 PRIMARY KEY (account, model))""")
 
     # ---- recording -----------------------------------------------------
-    def record(self, cand, tokens: int = 0, mode: str = "idle", headers: dict | None = None, now=None):
+    def record(self, cand, tokens: int = 0, mode: str = "idle", headers: dict | None = None, now=None,
+               out_tokens: int | None = None):
         now = self.clock() if now is None else now
         with self._db() as c:
-            c.execute("INSERT INTO usage (account, model, ts, tokens, mode) VALUES (?,?,?,?,?)",
-                      (cand.account.name, cand.model.name, now, int(tokens), mode))
+            c.execute("INSERT INTO usage (account, model, ts, tokens, mode, credits) VALUES (?,?,?,?,?,?)",
+                      (cand.account.name, cand.model.name, now, int(tokens), mode, cand.credits(tokens, out_tokens)))
             c.execute("DELETE FROM usage WHERE ts < ?", (now - KEEP_S,))
         if headers:
             self.observe(cand, headers, now)
@@ -219,7 +222,7 @@ class Gate:
         return rs
 
     def _rows(self, account, model, since):
-        q = "SELECT ts, tokens FROM usage WHERE account=? AND ts>=?"
+        q = "SELECT ts, tokens, credits FROM usage WHERE account=? AND ts>=?"
         a = [account, since]
         if model is not None:
             q += " AND model=?"
@@ -233,7 +236,7 @@ class Gate:
         Some providers (Groq) run a leaky bucket: the limit refills evenly and the reported reset is the time until it
         is *full*, not until the next call. The numbers show it: reset == used / limit * window. Such a reading gets a
         refill rate (units per second) and stays valid for a whole window."""
-        if rule.mode == "interval":
+        if rule.mode == "interval" or rule.unit == "credits":
             return None
         with self._db() as c:
             o = c.execute("SELECT * FROM obs WHERE account=? AND model=?",
@@ -281,7 +284,7 @@ class Gate:
         else:
             start, nxt = now - rule.window_s, None
         rows = self._rows(acct, scope, start)
-        units = [1 if rule.unit == "requests" else r["tokens"] for r in rows]
+        units = [1 if rule.unit == "requests" else r[rule.unit] for r in rows]
         used = float(sum(units))
         remaining = rule.amount - used
         source, refill, rate = "counted", nxt, None
@@ -339,7 +342,7 @@ class Gate:
                     waits.append(last + rule.window_s * factor)
                     reasons.append(f"interval {rule.window_s:.0f}s not elapsed")
                 continue
-            need = 1.0 if rule.unit == "requests" else float(tokens)
+            need = 1.0 if rule.unit == "requests" else cand.credits(tokens) if rule.unit == "credits" else float(tokens)
             if rule.amount < need <= rule.amount * TOKEN_ESTIMATE_SLACK:
                 need = rule.amount       # `tokens` is an estimate: let the provider decide a close call, on a full window
             floor = 0.0 if mode == "interactive" else self.reserve * rule.amount

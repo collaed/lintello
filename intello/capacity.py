@@ -19,7 +19,7 @@ TIERS = ("lite", "medium", "large")
 def _rule_calls(rule, st, within, tpc, now):
     end = now + within
     A, W = rule.amount, rule.window_s
-    per = (lambda x: x) if rule.unit == "requests" else (lambda x: x / max(tpc, 1))
+    per = (lambda x: x) if rule.unit == "requests" else (lambda x: x / max(tpc, 1e-6))
     if rule.mode == "interval":
         nxt = now if st["remaining"] > 0 else (st["next_refill"] or now)
         return 0.0 if nxt > end else 1.0 + int((end - nxt) / W)
@@ -38,10 +38,18 @@ def _p50(perf, cand) -> float:
     return max(((perf.latency(cand.model.name) if perf else None) or {}).get("p50_s") or guess, 0.2)
 
 
+def _credit_calls(gate, cand, within, tpc, now):
+    """Calls the account's credits buy if all go to this model, or None without such a limit."""
+    return min((_rule_calls(r, gate._state(cand, r, s, now), within, cand.credits(tpc), now)
+                for r, s in gate._rules(cand) if r.unit == "credits"), default=None)
+
+
 def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
     """(model-level calls, account-level cap or None, what limits it)."""
     model_calls, acct_calls, why = None, None, None
     for rule, scope in gate._rules(cand):
+        if rule.unit == "credits":            # a price per model: see _credit_calls
+            continue
         n = _rule_calls(rule, gate._state(cand, rule, scope, now), within, tpc, now)
         label = f"{rule.unit}/{rule.mode}"
         if scope is None:
@@ -62,6 +70,9 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
         cap = within / ps["safe_interval_s"] + 1
         if cap < model_calls:
             model_calls, why = cap, "pacing (adaptive back-off)"
+    paid = _credit_calls(gate, cand, within, tpc, now)
+    if paid is not None and paid < model_calls:
+        model_calls, why = paid, "credits"
     lat = perf.latency(cand.model.name) if perf else None
     serial = within / _p50(perf, cand) * cand.account.max_concurrency
     if serial < model_calls:
@@ -89,7 +100,12 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
         if cap[c.key]:
             fastest[a] = min(fastest.get(a, 10 ** 9), _p50(perf, c))
     slots = {c.account.name: c.account.max_concurrency for c in cands}
-    acct_total = {a: int(min(acct_cap.get(a, 10 ** 9), n, within / fastest[a] * slots[a] if a in fastest else 0))
+    bought = {}                                      # an account's credits go furthest on its cheapest usable model
+    for c in cands:
+        n = _credit_calls(gate, c, within, tpc, now)
+        if n is not None:
+            bought[c.account.name] = max(bought.get(c.account.name, 0), n if cap[c.key] else 0)
+    acct_total = {a: int(min(acct_cap.get(a, 10 ** 9), n, bought.get(a, 10 ** 9), within / fastest[a] * slots[a] if a in fastest else 0))
                   for a, n in acct_sum.items()}
     acct_left = dict(acct_total)
     left = dict(cap)

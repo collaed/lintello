@@ -20,7 +20,7 @@ DEFAULT_PATH = os.environ.get(
 @dataclass(frozen=True)
 class Rule:
     """One limit. mode: rolling | fixed | interval."""
-    unit: str            # requests | tokens
+    unit: str            # requests | tokens | credits (the provider's own billing unit, see Account.credit_prices)
     amount: float
     mode: str
     window_s: float      # window length, or the interval for mode=interval
@@ -49,6 +49,8 @@ class Account:
     rules: tuple
     max_concurrency: int = 1
     key_optional: bool = False
+    # model id -> (credits per million input tokens, per million output tokens)
+    credit_prices: dict = field(default_factory=dict, compare=False)
 
     def api_key(self, env=os.environ) -> str:
         for var in self.key_env:
@@ -90,6 +92,16 @@ class Candidate:
     @property
     def key(self) -> str:
         return f"{self.account.name}/{self.model.name}"
+
+    def credits(self, tokens: float, out: float | None = None) -> float:
+        """What a call costs in the provider's own unit; without a known split a tenth is taken as output. A model
+        without a listed price counts at the highest one, so it cannot overrun the free allowance."""
+        prices = self.account.credit_prices
+        if not prices:
+            return 0.0
+        pin, pout = prices.get(self.model.model_id) or (max(p[0] for p in prices.values()), max(p[1] for p in prices.values()))
+        out = tokens * 0.1 if out is None else out
+        return (max(0.0, tokens - out) * pin + out * pout) / 1e6
 
     @property
     def max_call_tokens(self) -> float:
@@ -251,7 +263,7 @@ def load(path: str = None) -> Registry:
         raw = json.load(f)
     accounts = {
         n: Account(n, a["provider"], tuple(a["key_env"]), tuple(Rule.parse(r) for r in a.get("limits", [])),
-                   a.get("max_concurrency", 1))
+                   a.get("max_concurrency", 1), credit_prices=a.get("credits_per_m_tokens", {}))
         for n, a in raw["accounts"].items()
     }
     models = {}

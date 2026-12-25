@@ -135,8 +135,8 @@
    ],
    "limits": [
     {
-     "unit": "requests",
-     "amount": 500,
+     "unit": "credits",
+     "amount": 9800,
      "mode": "fixed",
      "per": "day",
      "reset": {
@@ -145,7 +145,57 @@
      }
     }
    ],
-   "limits_source": "declared"
+   "limits_source": "Cloudflare documentation, read 2026-12-25: 10,000 neurons a day are free, more is billed on a paid plan",
+   "credits_per_m_tokens": {
+    "@cf/openai/gpt-oss-20b": [
+     18182,
+     27273
+    ],
+    "@cf/openai/gpt-oss-120b": [
+     31818,
+     68182
+    ],
+    "@cf/ibm-granite/granite-4.0-h-micro": [
+     1542,
+     10158
+    ],
+    "@cf/qwen/qwen3.8-27b": [
+     40909,
+     290909
+    ],
+    "@cf/google/gemma-4-26b-a4b-it": [
+     9091,
+     27273
+    ],
+    "@cf/meta/llama-4-scout-17b-16e-instruct": [
+     24545,
+     77273
+    ],
+    "@cf/mistralai/mistral-small-3.1-24b-instruct": [
+     31876,
+     50488
+    ],
+    "@cf/zai-org/glm-4.7-flash": [
+     5500,
+     36400
+    ],
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast": [
+     26668,
+     204805
+    ],
+    "@cf/qwen/qwen2.5-coder-32b-instruct": [
+     60000,
+     90909
+    ],
+    "@cf/aisingapore/gemma-sea-lion-v4-27b-it": [
+     31876,
+     50488
+    ],
+    "@cf/daily-co/phonellm-mini-alpha-2": [
+     5455,
+     21818
+    ]
+   }
   },
   "openrouter": {
    "provider": "openrouter",

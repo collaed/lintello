@@ -792,3 +792,55 @@ def test_the_provider_finish_reason_is_read():
     def h(request):
         return httpx.Response(200, json={"choices": [{"message": {"content": "x"}, "finish_reason": "length"}], "usage": {}})
     assert asyncio.run(llmcall.chat("http://p.invalid", "k", "m", [], 5, transport=httpx.MockTransport(h))).cut
+
+
+def test_truncated_is_in_the_event_feed_too():
+    e = env3(caller=talker({"small": 9000}, []))
+    e.submit(mode="interactive", output={"format": "text", "max_tokens": 500})
+    e.run(e.cycle())
+    done = [x for x in e.store.events_since(e.client["client_id"])["events"] if x["event"] == "task.done"]
+    assert done[0]["usage"]["truncated"] is True
+
+
+# ---- accounts billed in credits (Cloudflare neurons) ------------------------
+def credit_env(**kw):
+    r = copy.deepcopy(REG3)
+    r["accounts"]["a1"].update(limits=[{"unit": "credits", "amount": 100, "per": "day", "mode": "fixed"}],
+                               credits_per_m_tokens={"p1-1": [20000, 100000], "p1-cheap": [2000, 10000]})
+    r["models"]["cheap"] = {**r["models"]["small"], "model": "p1-cheap", "limits": []}
+    r["models"]["new"] = {**r["models"]["small"], "model": "p1-unlisted", "limits": []}
+    r["models"]["small"]["limits"] = []
+    return Env(env=ENV3, reg=r, **kw)
+
+
+def test_credits_are_counted_per_model_price_and_shared_by_the_account():
+    e = credit_env()
+    small, cheap, new = (cand(e, n) for n in ("small", "cheap", "new"))
+    e.gate.record(small, 1500, "interactive", out_tokens=500)          # 1000 x 0.02 + 500 x 0.1 = 70
+    left = e.gate.snapshot()[0]["rules"][0]
+    assert (left["unit"], left["remaining"]) == ("credits", 30)
+    assert not e.gate.check(small, 2000, "interactive").allowed        # about 56 more
+    assert not e.gate.check(new, 2000, "interactive").allowed          # no listed price: counted at the highest
+    assert e.gate.check(cheap, 2000, "interactive").allowed            # about 6
+    assert "30 of 100 credits per day left" in e.gate.check(small, 2000, "interactive").reasons[0]
+
+
+def test_capacity_in_credits_depends_on_the_model():
+    from intello import capacity
+    e = credit_env()
+    f = capacity.forecast(e.store, e.gate, e.perf, 3600, 1000)
+    assert f["by_model"]["small"]["calls"] == 3 and f["by_model"]["cheap"]["calls"] == 35
+    assert f["by_provider"]["p1"]["calls"] == 35
+
+
+def test_among_equal_tiers_the_cheaper_model_of_a_credit_account_goes_first():
+    e = credit_env()
+    _, t = e.submit(mode="interactive", providers=["p1"])
+    e.run(e.cycle())
+    assert view(e, t)["model_used"] == "cheap"
+
+
+def test_the_free_allowance_used_up_waits_until_midnight_utc():
+    x = llmcall.classify(429, "You have used up your daily free allocation of 10,000 neurons.", {})
+    assert x.kind == "rate_limit" and 0 < x.retry_after <= 86400
+    assert llmcall.classify(403, "Model requires Workers Paid plan", {}).kind == "no_access"

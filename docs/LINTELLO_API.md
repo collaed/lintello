@@ -74,7 +74,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
 | `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |
-| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for 30 minutes also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`) |
+| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for 30 minutes also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`) |
 | `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling, quality per kind |
@@ -120,7 +120,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `cache` | `true` or `"keep"`: reuse your own earlier answer to the same request (section 5c); default off for model tasks |
 | `min_quality` | 0–1; skips models whose recorded score for this `kind` is lower, once they have 5 scored runs (section 5b) |
 
-**Cut-off texts.** When a model stops at `max_tokens`, the text ends mid-sentence. The task is still `done`, with `usage.truncated: true`: check it before you publish. With `output.complete: true` Lintello asks the same model once more with 2000 tokens extra, then uses an attempt and tries another model. Without it, models that finish within your limit are preferred for the next tasks of that `kind`. JSON answers that are cut off are asked again with more room in any case. A cut-off answer is never cached.
+**Cut-off texts.** When a model stops at `max_tokens`, the text ends mid-sentence. The task is still `done`, with `usage.truncated: true` (in the task, the event feed and the callback): check it before you publish. With `output.complete: true` Lintello asks the same model once more with 2000 tokens extra, then uses an attempt and tries another model. Without it, models that finish within your limit are preferred for the next tasks of that `kind`. JSON answers that are cut off are asked again with more room in any case. A cut-off answer is never cached.
 
 A field Lintello does not know (a typo, or a newer field) does not fail the task: the submit answer and `/tasks/validate` list it under `ignored_fields`. `PATCH` refuses fields it cannot change.
 

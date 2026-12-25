@@ -15,7 +15,7 @@ Free allotments differ in shape, so the quota gate models each limit as a rule a
 | `interval` | 1 request per 1000 s | Minimum spacing between calls | Every elapsed interval is lost if unused, so a ready slot is always idle capacity (still subject to the interactive reserve). |
 | tokens | 8000 tok/min | Same modes, counted in tokens | A task must fit the remaining tokens now, otherwise it waits for refill. |
 
-A model can carry several rules (for example daily requests plus per-minute tokens); the gate allows a call only if every rule allows it, and it checks account-level rules too (Cloudflare's daily allowance, OpenRouter's `:free` cap and Cohere's monthly trial cap span all models of the account). Unknown limits default to 100 requests/day rolling so an unverified model cannot be drained.
+A model can carry several rules (for example daily requests plus per-minute tokens); the gate allows a call only if every rule allows it, and it checks account-level rules too (Cloudflare's daily allowance, counted in its own unit: `unit: credits`, with the account's `credits_per_m_tokens` per model, OpenRouter's `:free` cap and Cohere's monthly trial cap span all models of the account). Unknown limits default to 100 requests/day rolling so an unverified model cannot be drained.
 
 ## Providers and keys
 
@@ -45,7 +45,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | google-2 | google | GOOGLE_API_KEY_2 | per-model only |
 | mistral | mistral | MISTRAL_API_KEY | 30 req/minute rolling; 500000 tok/minute rolling |
 | cohere | cohere | COHERE_API_KEY | 20 req/minute rolling; 1000 req/month fixed (reset 00:00 UTC) |
-| cloudflare | cloudflare | CLOUDFLARE_API_KEY | 500 req/day fixed (reset 00:00 UTC) |
+| cloudflare | cloudflare | CLOUDFLARE_API_KEY | 9800 credits (neurons)/day fixed (reset 00:00 UTC); 10,000 are free, more is billed on a paid plan |
 | openrouter | openrouter | OPENROUTER_API_KEY | 200 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
 
 ## Routable models (`config/models.json`)

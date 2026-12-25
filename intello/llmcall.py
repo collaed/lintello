@@ -6,6 +6,7 @@ replaces the per-provider SDKs and lets the quota gate see rate-limit headers
 """
 import os
 import re
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -36,7 +37,7 @@ _OVERFLOW = ("context length", "context_length", "maximum context", "too long", 
 
 
 # a licence to accept, a gated or restricted model
-_MODEL_403 = re.compile(r"model agreement|(this|the) model|access (to )?(the )?(model|@)|gated")
+_MODEL_403 = re.compile(r"model agreement|model requires|(this|the) model|access (to )?(the )?(model|@)|gated")
 
 
 _GONE = ("no longer available", "not found", "does not exist", "deprecated", "decommission", "has been removed",
@@ -48,7 +49,7 @@ def auth_hold_seconds(e: "ProviderError") -> int:
     return 86400 if e.status == 402 else 3600
 
 
-def _retry_after(h: dict) -> float | None:
+def retry_after(h: dict) -> float | None:
     """The provider's wait. The reset headers count only for the limit that is exhausted: `reset-requests` alone can be
     the time until the daily limit is completely full again, hours away while calls are still free."""
     ra = parse_duration(h.get("retry-after"))
@@ -63,10 +64,12 @@ def _retry_after(h: dict) -> float | None:
 def classify(status: int, body: str, headers: dict) -> ProviderError:
     low = body.lower()
     h = {k.lower(): v for k, v in headers.items()}
-    ra = _retry_after(h)
+    ra = retry_after(h)
     msg = body[:300]
     if status == 429 and not ra and "limit: 0" in low:   # the model has no free quota at all: waiting will not help
         return ProviderError("no_quota", status, msg, None, h)
+    if status == 429 and "daily free allocation" in low:      # Cloudflare 3036, no header: free again at 00:00 UTC
+        ra = 86400 - time.time() % 86400
     if status == 429:
         return ProviderError("rate_limit", status, msg, ra, h)
     if status == 403 and _MODEL_403.search(low):   # this model is closed to the account; its other models are fine

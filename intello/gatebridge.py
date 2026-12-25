@@ -10,11 +10,17 @@ It never raises: bookkeeping must not break a user's request.
 from collections import namedtuple
 
 from .log import log
+from .llmcall import retry_after
 from .quota import parse_duration
+from .registry import Candidate
 
-_Shim = namedtuple("_Shim", "account model key")
-_Acct = namedtuple("_Acct", "name")
-_Mod = namedtuple("_Mod", "name")
+_Mod = namedtuple("_Mod", "name model_id")
+
+
+class _Shim(namedtuple("_Shim", "account model key")):
+    credits = Candidate.credits
+
+
 state = {"gate": None, "registry": None}
 
 
@@ -28,7 +34,7 @@ def _cand(provider):
         return None
     for a in reg.accounts.values():
         if a.provider == provider.provider.replace("google_cloud", "google") and provider.env_key in a.key_env:
-            return _Shim(_Acct(a.name), _Mod(provider.model_id), f"{a.name}/{provider.model_id}")
+            return _Shim(a, _Mod(provider.model_id, provider.model_id), f"{a.name}/{provider.model_id}")
     return None
 
 
@@ -55,7 +61,7 @@ def observe_response(provider, status: int, headers: dict):
             gate.failed(c, parse_duration(h.get("retry-after")), str(status))
         if status == 429:
             h = {k.lower(): v for k, v in headers.items()}
-            wait = parse_duration(h.get("retry-after")) or parse_duration(h.get("x-ratelimit-reset-requests")) or 60
+            wait = retry_after(h) or 60
             gate.hold(c, gate.clock() + wait, "429")
     except Exception:
         log.warning("gatebridge.observe failed", exc_info=True)

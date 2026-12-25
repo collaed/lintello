@@ -1,5 +1,6 @@
 """Background task queue: registry, quota gate, matcher, worker, callbacks, feed, performance ledger."""
 import asyncio
+import copy
 import hashlib
 import hmac
 import json
@@ -874,6 +875,24 @@ def test_a_retry_after_that_proves_wrong_gives_way_to_our_own_backoff():
         with p._db() as c:
             c.execute("UPDATE pacing SET fails=5000, in_a_row=5000")
         assert p.failure("a/m", [], retry_after=None) - t[0] == 3600       # no overflow
+
+
+def test_a_refusal_far_below_the_declared_rate_sets_no_speed_limit():
+    """Somebody else uses the same key: we made 3 of the 10 calls a minute that are allowed."""
+    reg = copy.deepcopy(REG)
+    reg["models"]["tiny"]["limits"].append({"unit": "requests", "amount": 10, "per": "minute", "mode": "rolling"})
+    for n, limited in ((3, False), (9, True)):
+        e = Env(reg=reg)
+        tiny = _tiny(e)
+        _calls_every(e, tiny, n, 5.0)
+        e.gate.refused(tiny, llmcall.ProviderError("rate_limit", 429, "slow down", retry_after=20.0))
+        until = e.t[0] + 20
+        assert e.gate.pacer.state(tiny.key)["cooldown_until"] == until
+        assert (e.gate.pacer.state(tiny.key, until + 1)["safe_interval_s"] is not None) == limited
+    e = Env(reg=reg)                                      # no word from the provider: our pace is the best guess, as before
+    _calls_every(e, _tiny(e), 3, 5.0)
+    e.gate.refused(_tiny(e), llmcall.ProviderError("rate_limit", 429, "slow down"))
+    assert e.gate.pacer.state(_tiny(e).key)["safe_interval_s"]
 
 
 def test_retry_after_is_honoured_exactly():

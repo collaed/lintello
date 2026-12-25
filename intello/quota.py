@@ -180,7 +180,11 @@ class Gate:
             with self._db() as c:
                 c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.model.name, e.daily_limit, now))
         else:
-            self.failed(cand, e.retry_after, "429", now)
+            calls = self.recent_calls(cand, now)
+            per_min = min((r.amount for r, _ in self._rules(cand) if r.unit == "requests" and r.mode == "rolling" and r.window_s == 60), default=0)
+            if e.retry_after and len(calls) <= per_min / 2:
+                calls = []              # far below the known rate: another user of the key, not our pace; just wait as told
+            self.pacer.failure(cand.key, calls, e.retry_after, "429", now)
         self.hold(cand, now + (e.retry_after or 60), "429")
 
     def release(self, account: str, model: str | None = None) -> int:

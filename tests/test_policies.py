@@ -1365,3 +1365,23 @@ def test_an_untested_model_does_not_pin_a_group_while_a_proven_one_exists():
     _, t = e.submit(key="f", kind="ocr", group="r", affinity="require", mode="interactive")
     e.store.claim(t["task_id"], cand(e, "small"))
     assert e.store._pins[(cid, "r")] == "small"                         # `require` promises one model from the first task on
+
+
+def test_every_failed_call_says_what_was_wrong():
+    n = []
+
+    async def caller(c, messages, max_tokens):
+        n.append(1)
+        if len(n) == 1:
+            return llmcall.CallResult('{"a": 1,, "b"}', 10, 8, {})
+        if len(n) == 2:
+            raise llmcall.ProviderError("server", 500, "upstream broke")
+        return llmcall.CallResult('{"a": 1}', 10, 5, {})
+    e = env3(caller=caller)
+    _, t = e.submit(mode="interactive", output={"format": "json", "max_tokens": 50})
+    for _ in range(4):
+        e.run(e.cycle())
+        e.t[0] += 60
+    runs = e.store.explain(e.client["client_id"], t["task_id"])["runs"]
+    assert [r["outcome"] for r in runs] == ["invalid_output", "server", "ok"]
+    assert "not valid JSON" in runs[0]["detail"] and "upstream broke" in runs[1]["detail"] and runs[2]["detail"] is None

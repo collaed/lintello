@@ -40,8 +40,10 @@ class Perf:
                 kind TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER, latency_s REAL,
                 outcome TEXT NOT NULL, score REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
-            if "chars" not in {x["name"] for x in c.execute("PRAGMA table_info(runs)")}:
-                c.execute("ALTER TABLE runs ADD COLUMN chars INTEGER")
+            have = {x["name"] for x in c.execute("PRAGMA table_info(runs)")}
+            for col, typ in (("chars", "INTEGER"), ("detail", "TEXT")):
+                if col not in have:
+                    c.execute(f"ALTER TABLE runs ADD COLUMN {col} {typ}")
             c.execute("CREATE TABLE IF NOT EXISTS headroom (model TEXT PRIMARY KEY, tokens INTEGER NOT NULL, ts REAL NOT NULL)")
 
     @contextmanager
@@ -58,11 +60,11 @@ class Perf:
 
     def record(self, model: str, input_tokens: int, outcome: str, latency_s: float | None = None,
                output_tokens: int = 0, task_id: str | None = None, kind: str | None = None,
-               chars: int | None = None):
+               chars: int | None = None, detail: str | None = None):
         with self._db() as c:
-            c.execute("INSERT INTO runs (ts, model, task_id, kind, input_tokens, output_tokens, latency_s, outcome, chars) "
-                      "VALUES (?,?,?,?,?,?,?,?,?)",
-                      (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome, chars))
+            c.execute("INSERT INTO runs (ts, model, task_id, kind, input_tokens, output_tokens, latency_s, outcome, chars, detail) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome, chars, detail and str(detail)[:300]))
         self._cache.pop(model, None)
         self._fit.pop((model, kind), None)
 
@@ -79,7 +81,7 @@ class Perf:
     def task_runs(self, task_id: str) -> list:
         """Every call made for one task, oldest first."""
         with self._db() as c:
-            return [dict(r) for r in c.execute("""SELECT ts, model, outcome, input_tokens, output_tokens, latency_s, score
+            return [dict(r) for r in c.execute("""SELECT ts, model, outcome, input_tokens, output_tokens, latency_s, score, detail
                 FROM runs WHERE task_id=? ORDER BY id""", (task_id,))]
 
     def feedback(self, task_id: str, score: float) -> int:

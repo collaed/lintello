@@ -29,7 +29,7 @@ MAX_NEW_PER_RUN, MAX_AUTO = 4, 12          # per provider
 MIN_CONTEXT = 8000
 DROP_AFTER_S, FORGET_AFTER_S = 7 * 86400, 30 * 86400
 SUFFIX = {"groq": "@groq", "openrouter": "@or", "cloudflare": "@cf"}
-SKIP = re.compile(r"preview|customtools|computer-use|deep-research|antigravity|experimental|-exp\b|-\d{3}$|lora|uncensored|guard|-fim\b|vibe|toolcall|/auto$", re.I)
+SKIP = re.compile(r"preview|customtools|computer-use|deep-research|antigravity|experimental|-exp\b|-\d{3}$|lora|uncensored|guard|-fim\b|vibe|toolcall|/(auto|free)$", re.I)
 
 
 def wanted(rec: dict) -> bool:
@@ -62,7 +62,7 @@ class Custodian:
             with open(path) as f:
                 self.st.update(json.load(f))
         for name, a in list(self.st["added"].items()):
-            if name in self.reg.models:            # a person has curated it since: theirs wins
+            if name in self.reg.models or SKIP.search(a["spec"]["model"]):     # curated by a person since, or ruled out
                 del self.st["added"][name]
             else:
                 self._install(name, a["spec"])

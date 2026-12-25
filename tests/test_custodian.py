@@ -52,7 +52,7 @@ def test_a_new_free_model_is_used_only_after_its_canary_and_survives_a_restart()
 
 def test_paid_tiny_preview_and_alias_models_are_not_added():
     e = make([rec("p1", "a", free=False), rec("p1", "b", ctx=2000), rec("p1", "c-preview"), rec("p1", "d-latest"),
-              rec("p1", "llama-guard-3-8b"), rec("p1", "~x/glm-latest:free"),
+              rec("p1", "llama-guard-3-8b"), rec("p1", "~x/glm-latest:free"), rec("p1", "p1/free"),
               rec("p1", "e", ctx=None)])
     assert e.run(e.cust.run())["added"] == []
 
@@ -218,3 +218,14 @@ def test_an_unreadable_list_changes_nothing(broken):
     assert rep["public_list"]["status"].startswith("failed") and rep["public_list"]["gone"] == [] and rep["providers"]
     e.cust.directory, e.readme = (lambda: good), good
     assert e.run(e.cust.run())["public_list"] == {"status": "3 providers", "new": [], "changed": [], "gone": []}
+
+
+def test_a_router_added_under_an_older_rule_is_forgotten_at_the_next_start():
+    e = make([rec("p1", "org/nova-70b")])
+    e.run(e.cust.run())
+    st = json.load(open(e.path))
+    st["added"]["free"] = {"spec": {**st["added"]["nova-70b"]["spec"], "model": "p1/free"}, "at": T0}
+    json.dump(st, open(e.path, "w"))
+    reg = registry.Registry({n: m for n, m in e.reg.models.items() if n != "nova-70b"}, e.reg.accounts, e.reg.providers)
+    c = cu.Custodian(reg, e.gate, e.store.canary, e.path)
+    assert "free" not in reg.models and set(c.st["added"]) == {"nova-70b"}

@@ -165,7 +165,7 @@ def test_429_holds_only_that_model_and_costs_no_attempt():
 
 def test_5xx_counts_attempts_then_fails():
     async def caller(cand, messages, max_tokens):
-        raise llmcall.ProviderError("server", 503, "down")
+        raise llmcall.ProviderError("server", 500, "down")
     e = Env(caller=caller)
     _, t = e.submit(max_attempts=2)
     for _ in range(6):
@@ -239,7 +239,7 @@ def test_a_server_error_moves_the_next_attempt_to_another_model():
     async def caller(cand, messages, max_tokens):
         seen.append(cand.model.name)
         if len(seen) == 1:
-            raise llmcall.ProviderError("server", 503, "down")
+            raise llmcall.ProviderError("server", 500, "down")
         return llmcall.CallResult("ok", 5, 5, {})
     e = Env(caller=caller)
     _, t = e.submit()
@@ -905,7 +905,7 @@ def test_pacing_state_survives_a_restart_and_is_reported_by_quota():
 
 
 def test_worker_5xx_triggers_cooldown_and_success_eases_it():
-    seq = iter([llmcall.ProviderError("server", 503, "down"), llmcall.CallResult("ok", 5, 5, {}),
+    seq = iter([llmcall.ProviderError("server", 500, "down"), llmcall.CallResult("ok", 5, 5, {}),
                 llmcall.CallResult("ok", 5, 5, {})])
 
     async def caller(cand, messages, max_tokens):

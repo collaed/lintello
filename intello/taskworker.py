@@ -274,6 +274,8 @@ class Worker:
             if e.kind == "rate_limit":
                 self.gate.hold(cand, now() + (e.retry_after or 60), "429")
                 s.retry_later(tid, 0, count_attempt=False)
+            elif e.status in (503, 529) and row["mode"] != "interactive":   # overloaded: the model cools down, the task waits
+                s.retry_later(tid, 0, count_attempt=False)
             elif e.kind == "context_overflow":
                 left = self.reg.capable(json.loads(row["needs"]), row["min_tier"], row["context_tokens"],
                                         row["max_cost_usd"], out["max_tokens"], cand.model.context_window + 1,

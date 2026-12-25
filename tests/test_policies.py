@@ -862,3 +862,27 @@ def test_a_text_cut_off_far_below_the_limit_was_hidden_reasoning_and_teaches_hea
             e.run(e.cycle())
             assert view(e, t)["status"] == "done" and "truncated" not in view(e, t)["usage"]
         assert seen == [500, 2500, 2500]                          # learned once, then used from the first call
+
+
+def test_an_overloaded_provider_costs_a_background_task_no_attempt():
+    """Google's 503 "high demand, try again later" says nothing about the task."""
+    calls = []
+
+    async def reply(c, messages, max_tokens):
+        calls.append(c.model.name)
+        if len(calls) <= 5:
+            raise llmcall.ProviderError("server", 503, "This model is currently experiencing high demand.")
+        return llmcall.CallResult("A complete text.", 10, 10, {})
+    e = env3(caller=reply)
+    _, t = e.submit(mode="normal", max_attempts=2)
+    for _ in range(60):
+        e.run(e.cycle())
+        e.t[0] += 60
+        if view(e, t)["status"] == "done":
+            break
+    assert view(e, t)["status"] == "done" and view(e, t)["attempts"] == 1
+    calls.clear()
+    _, t = e.submit(key=None, mode="interactive", models=["small"], max_attempts=1)
+    e.t[0] += 86400
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "failed"               # somebody is waiting: say so

@@ -210,7 +210,7 @@
    "limits": [
     {
      "unit": "requests",
-     "amount": 200,
+     "amount": 1000,
      "mode": "fixed",
      "per": "day",
      "reset": {
@@ -225,7 +225,7 @@
      "per": "minute"
     }
    ],
-   "limits_source": "declared"
+   "limits_source": "OpenRouter FAQ, read 2026-12-25: 1000 free-model requests a day once 10 credits were bought (50 otherwise); GET /credits says 10 were bought"
   },
   "nvidia": {
    "provider": "nvidia",

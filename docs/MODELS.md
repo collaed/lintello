@@ -46,7 +46,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | mistral | mistral | MISTRAL_API_KEY | 30 req/minute rolling; 500000 tok/minute rolling |
 | cohere | cohere | COHERE_API_KEY | 20 req/minute rolling; 1000 req/month fixed (reset 00:00 UTC) |
 | cloudflare | cloudflare | CLOUDFLARE_API_KEY | 9800 credits (neurons)/day fixed (reset 00:00 UTC); 10,000 are free, more is billed on a paid plan |
-| openrouter | openrouter | OPENROUTER_API_KEY | 200 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
+| openrouter | openrouter | OPENROUTER_API_KEY | 1000 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
 
 ## Routable models (`config/models.json`)
 

@@ -1424,3 +1424,29 @@ def test_the_replacement_of_an_answer_scored_as_bad_goes_to_another_model():
     assert ex == [first]
     assert again(0.9)[1] == []                                                  # a good answer replaced: any model
     assert again(0.3, models=["small"])[1] == []                                # no other model is allowed: the same one again
+
+
+def test_the_interactive_reserve_of_a_fixed_window_shrinks_towards_the_reset():
+    """What is still reserved at the reset is lost, so the reserve covers only the time that is left."""
+    from intello import capacity
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["limits"] = [{"unit": "requests", "amount": 100, "per": "day", "mode": "fixed", "reset": {"at": "00:00", "tz": "UTC"}}]
+    e = Env(env=ENV3, reg=r)
+    small = cand(e, "small")
+    reset = e.gate.snapshot()[0]["rules"][0]["next_reset"]
+
+    def left_when_normal_stops(hours_to_go):
+        e.t[0] = reset - hours_to_go * 3600
+        while e.gate.check(small, 10, "normal").allowed:
+            e.gate.record(small, 10, "normal")
+        return e.gate.snapshot()[0]["rules"][0]["remaining"]
+    assert left_when_normal_stops(12) == 10                              # half the day left: half of the 20
+    d = e.gate.check(small, 10, "normal")
+    assert "the last 10 are reserved" in d.reasons[0]
+    assert d.wait_until == pytest.approx(reset - 0.45 * 86400, abs=60)   # one more is free when the reserve is down to 9
+    e.t[0] = d.wait_until + 60
+    assert e.gate.check(small, 10, "normal").allowed
+    assert left_when_normal_stops(6) == 5
+    f = lambda h: capacity.forecast(e.store, e.gate, e.perf, h * 3600, 1500, e.t[0], mode="normal")["by_model"]["small"]["calls"]
+    assert f(5) == 0 and f(6.5) == 80                                    # nothing beyond the reserve now; then the new day less its reserve
+    assert e.gate.check(small, 10, "interactive").allowed

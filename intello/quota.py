@@ -338,6 +338,12 @@ class Gate:
                     return ts + rule.window_s
         return st["next_refill"] or now + 60
 
+    def _reserved(self, rule, st, now) -> float:
+        """What normal and idle work leaves for interactive calls. In a fixed window only for the time that is left: what is
+        still unused at the reset is lost."""
+        left = max(0.0, min(1.0, (st["next_reset"] - now) / rule.window_s)) if rule.mode == "fixed" else 1.0
+        return self.reserve * rule.amount * left
+
     def _idle_threshold(self, cand, rule, scope, now) -> float:
         """The share idle work leaves free: the interactive reserve, a little spare, and half of what other modes used in one
         window (measured over the last day at most). Never more than idle_pressure_threshold."""
@@ -375,7 +381,7 @@ class Gate:
             need = 1.0 if rule.unit == "requests" else cand.credits(tokens) if rule.unit == "credits" else float(tokens)
             if rule.amount < need <= rule.amount * TOKEN_ESTIMATE_SLACK:
                 need = rule.amount       # `tokens` is an estimate: let the provider decide a close call, on a full window
-            floor = 0.0 if mode == "interactive" else self.reserve * rule.amount
+            floor = 0.0 if mode == "interactive" else self._reserved(rule, st, now)
             if mode != "interactive" and rule.unit == "tokens":
                 floor = 0.0  # token buckets refill within a minute; no reserve needed
             if need > rule.amount:
@@ -387,6 +393,8 @@ class Gate:
                 # idle must also clear its own, higher threshold: do not promise the earlier time
                 keep = max(need + floor, self._idle_threshold(cand, rule, scope, now) * rule.amount) if mode == "idle" and rule.mode == "rolling" else need + floor
                 when = self._free_at(rule, st, rule.amount - keep, now)
+                if rule.mode == "fixed" and mode == "normal" and floor and st["remaining"] >= need:      # the reserve shrinks before the reset
+                    when = st["next_reset"] - (st["remaining"] - need) / (self.reserve * rule.amount) * rule.window_s
                 waits.append(when) if when else None
                 reasons.append(f"{max(0, st['remaining']):.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left"
                                + (f", the last {floor:.0f} are reserved for interactive tasks" if floor else
@@ -424,7 +432,7 @@ class Gate:
                     "limit": rule.amount, "used": round(st["used"], 2), "remaining": round(st["remaining"], 2),
                     "source": st["source"], "next_refill": st.get("next_refill"),
                     "next_reset": st.get("next_reset"),
-                    "interactive_reserve": round(self.reserve * rule.amount, 2) if rule.mode != "interval" else None,
+                    "interactive_reserve": round(self._reserved(rule, st, now), 2) if rule.mode != "interval" else None,
                 })
             out.append({"candidate": cand.key, "model": cand.model.name, "account": cand.account.name,
                         "tier": cand.model.tier, "held_until": self.held_until(cand, now),

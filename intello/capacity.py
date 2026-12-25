@@ -30,9 +30,10 @@ def _rule_calls(rule, st, within, tpc, now, kept=0.0):
     if rule.mode == "interval":
         nxt = now if st["remaining"] > 0 else (st["next_refill"] or now)
         return 0.0 if nxt > end else 1.0 + int((end - nxt) / W * (1 - kept))
-    rem = max(0.0, st["remaining"]) - kept * A
-    if rule.mode == "fixed":
-        rem = max(0.0, rem)
+    if rule.mode == "fixed":             # the reserve shrinks with the time left in the window (Gate._reserved)
+        rem = max(0.0, st["remaining"] - kept * A * max(0.0, min(1.0, ((st.get("next_reset") or end) - now) / W)))
+    else:
+        rem = max(0.0, st["remaining"]) - kept * A
     if rule.mode == "fixed":
         nr = st.get("next_reset") or end + 1
         return per(rem + (0 if nr > end else (1 + int((end - nr) / W)) * A * (1 - kept)))

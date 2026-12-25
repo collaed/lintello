@@ -1039,6 +1039,20 @@ def test_a_model_that_never_gave_a_usable_answer_lets_untested_models_go_first()
     assert e.perf.fitness("small", "write") is None                                      # it can work: judged per kind again
 
 
+def test_fitness_depends_on_the_input_size():
+    e = env3()
+    for i in range(17):
+        e.perf.record("small", 3800, "ok", 1.0, 5, f"a{i}", "write")
+        e.perf.record("mid", 3800 if i % 2 else 6000, "ok" if i % 4 else "invalid_output", 1.0, 5, f"m{i}", "write")
+    for i in range(6):
+        e.perf.record("small", 5900, "invalid_output", 1.0, 5, f"b{i}", "write")
+    overall, short, long = (e.perf.fitness("small", "write", tokens=t) for t in (None, 3800, 5900))
+    assert overall == 17 / 23 and short > 0.9 and long < 0.4
+    assert abs(e.perf.fitness("small", "write", tokens=200) - overall) < 1e-9          # no runs of that size: the overall share
+    assert used(e, prompt="x" * 11000) == "small"
+    assert used(e, prompt="x" * 20000) == "mid"
+
+
 def test_min_quality_needs_clear_evidence_not_one_weak_answer():
     """Live: 0.995 0.556 0.942 0.947 0.989 averages 0.886; at 0.9 the best model for the job was dropped over one chunk."""
     def score(e, model, scores):

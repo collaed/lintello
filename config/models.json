@@ -242,12 +242,12 @@
     },
     {
      "unit": "requests",
-     "amount": 500,
+     "amount": 2000,
      "mode": "rolling",
      "per": "day"
     }
    ],
-   "limits_source": "assumed: NVIDIA publishes none; users report 40 a minute for trial use"
+   "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 30 a minute and 2000 a day are our own ceilings"
   }
  },
  "models": {

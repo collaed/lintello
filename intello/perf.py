@@ -11,6 +11,7 @@ overflow means the provider itself rejected the size: hard evidence that caps th
 Optional client feedback (score 0-1 per task) counts as a failure below 0.5.
 Only the last WINDOW_DAYS count, so a model that improves gets another chance.
 """
+import math
 import os
 import sqlite3
 import statistics
@@ -26,6 +27,7 @@ DROP = 0.15            # a band is degraded when success < baseline - DROP
 FLOOR = 0.5            # ...and never above this threshold floor
 OVERFLOW_MARGIN = 0.95
 LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
+SIZE_SPAN, SIZE_PRIOR = 1.3, 3   # fitness for one input size: runs within this factor, plus this many at the overall share
 FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
 
 
@@ -66,7 +68,8 @@ class Perf:
                       "VALUES (?,?,?,?,?,?,?,?,?,?)",
                       (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome, chars, detail and str(detail)[:300]))
         self._cache.pop(model, None)
-        self._fit.pop((model, kind), None)
+        for k in [k for k in self._fit if k[:2] == (model, kind)]:
+            self._fit.pop(k, None)
 
     def learn_headroom(self, model: str, tokens: int):
         """This model spends max_tokens on hidden reasoning: remember the extra it needs, also after a restart."""
@@ -157,11 +160,14 @@ class Perf:
         return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc),
                 "margin": round(statistics.stdev(sc) / len(sc) ** 0.5, 3)}
 
-    def fitness(self, model: str, kind: str, min_samples: int = 5) -> float | None:
+    def fitness(self, model: str, kind: str, min_samples: int = 5, tokens: int | None = None) -> float | None:
         """One number for the choice of model: share of usable answers x mean client score for this task kind, or None
         below min_samples answered runs. A model without enough scores counts at the kind's average score, so it is
-        neither favoured nor penalised. A text cut off at max_tokens is usable only if the client scored it 0.5 or more. Provider outages (server, timeout) say nothing about quality and are left out."""
-        hit = self._fit.get((model, kind))
+        neither favoured nor penalised. A text cut off at max_tokens is usable only if the client scored it 0.5 or more. Provider outages (server, timeout) say nothing about quality and are left out.
+        With `tokens` (the input size of a task) the share comes from runs of about that size, blended with SIZE_PRIOR runs
+        at the overall share: a model can be fine on short inputs and hopeless on long ones."""
+        step = round(4 * math.log2(tokens)) if tokens and tokens > 0 else None       # sizes 19% apart share one answer
+        hit = self._fit.get((model, kind, step))
         if hit and self.clock() - hit[0] < 60:
             return hit[1]
         since = self.clock() - WINDOW_DAYS * 86400
@@ -175,8 +181,16 @@ class Perf:
                 n, ok = c.execute("SELECT COUNT(*), SUM(outcome IN ('ok','truncated')) FROM runs WHERE model=? AND ts>? AND "
                                   "kind!='canary' AND outcome IN ('ok','truncated','invalid_output','empty')", (model, since)).fetchone()
                 n = 0 if ok else n
-        val = None if n < min_samples else ok / n * (1.0 if score is None else score)
-        self._fit[(model, kind)] = (self.clock(), val)
+            share = ok / n if n >= min_samples else None
+            if share and step is not None:
+                size = 2 ** (step / 4)
+                near, good = c.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(outcome='ok' OR (outcome='truncated' AND COALESCE(score,0)>=0.5)),0) FROM runs "
+                    "WHERE model=? AND kind=? AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty') "
+                    "AND input_tokens BETWEEN ? AND ?", (model, kind, since, size / SIZE_SPAN, size * SIZE_SPAN)).fetchone()
+                share = (good + SIZE_PRIOR * share) / (near + SIZE_PRIOR)
+        val = None if share is None else share * (1.0 if score is None else score)
+        self._fit[(model, kind, step)] = (self.clock(), val)
         return val
 
     def ceiling(self, model: str) -> int | None:

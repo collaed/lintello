@@ -1024,6 +1024,10 @@ class TaskStore:
                 return True
         return False
 
+    def _fitness(self, model: str, r) -> float | None:
+        """perf.fitness of a model for this task: its kind and its input size."""
+        return self.perf.fitness(model, r["kind"], tokens=r["context_tokens"] - json.loads(r["output"])["max_tokens"])
+
     def _outclassed(self, r, cand, now) -> bool:
         """Step aside when another model that is free right now has clearly better results for this kind of task
         (perf.fitness). The gap needed grows with every tier up, so a larger model must earn its scarcer calls.
@@ -1032,7 +1036,7 @@ class TaskStore:
             return False
         if r["mode"] == "interactive" and now - r["queued_at"] >= SLOW_GRACE_S:
             return False
-        mine = self.perf.fitness(cand.model.name, r["kind"])
+        mine = self._fitness(cand.model.name, r)
         if mine is None:
             if explores(r["task_id"]):
                 return False             # no evidence yet: some tasks try it, or it could never prove itself
@@ -1040,7 +1044,7 @@ class TaskStore:
         for other in self.reg.candidates(self.env):
             if other.model.kind != "llm" or other.model.name == cand.model.name:
                 continue
-            fit = self.perf.fitness(other.model.name, r["kind"])
+            fit = self._fitness(other.model.name, r)
             if fit is None and mine == 0:
                 fit = 1.0                # untested beats never worked
             steps = max(0, TIERS[other.model.tier] - TIERS[cand.model.tier])
@@ -1057,7 +1061,7 @@ class TaskStore:
         kind of task, when one will be free within the hour."""
         if r["mode"] == "interactive" or not self.perf or len(json.loads(r["excluded_models"])) < 2:
             return False
-        good = lambda c: (self.perf.fitness(c.model.name, r["kind"]) or 0) >= UNTESTED
+        good = lambda c: (self._fitness(c.model.name, r) or 0) >= UNTESTED
         if good(cand):
             return False
         for other in self.reg.candidates(self.env):
@@ -1163,7 +1167,7 @@ class TaskStore:
                          "reasons": d.reasons + (["waiting for the group's pinned model (affinity: prefer)"] if waits else []),
                          "retry_at": iso(r["queued_at"] + r["affinity_wait_s"]) if waits else iso(d.wait_until),
                          "source": d.source, "blocking": d.blocking,
-                         "fitness": self.perf.fitness(cand.model.name, r["kind"]) if self.perf else None})
+                         "fitness": self._fitness(cand.model.name, r) if self.perf else None})
             if waits:
                 soonest = min(soonest or 1e18, r["queued_at"] + r["affinity_wait_s"])
             if d.wait_until and (soonest is None or d.wait_until < soonest):

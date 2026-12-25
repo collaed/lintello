@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
+from .log import log
 from .pacer import Pacer
 from .registry import TOKEN_ESTIMATE_SLACK
 
@@ -175,6 +176,7 @@ class Gate:
         """A 429. If it says that the daily limit is reached, remember that limit and wait for the reset: our pace was not
         the cause. Anything else is a matter of pace."""
         now = self.clock() if now is None else now
+        log.info("refused: %s retry_after=%s %s", cand.key, e.retry_after, e.message[:300])
         if e.daily_limit:
             self._stated[(cand.account.name, cand.quota_model)] = (e.daily_limit, now)
             with self._db() as c:

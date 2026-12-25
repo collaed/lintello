@@ -57,6 +57,7 @@ class Custodian:
         self.reg, self.gate, self.canary, self.path = registry, gate, canary, path
         self.lister, self.every_s, self.directory = lister, every_s, directory
         self.steward = None              # a strong model that reviews the measurements (steward.py)
+        self.examiner = None             # measures what a model can do (exam.py)
         self.curated = {n for n, m in registry.models.items() if m.kind == "llm"}
         self.st = {"last_run": 0, "next_run": 0, "added": {}, "disabled": {}, "rejected": {}, "history": [], "public_list": {}}
         if os.path.exists(path):
@@ -184,8 +185,9 @@ class Custodian:
     async def run_if_due(self):
         if self.every_s > 0 and self.gate.clock() >= self.st["next_run"]:
             await self.run()
-        if self.steward:
-            self.steward.tick()
+        for part in (self.steward, self.examiner):
+            if part:
+                part.tick()
 
     @staticmethod
     def _raw() -> dict:
@@ -203,6 +205,7 @@ class Custodian:
         listed = self.st["public_list"]
         ours = [n for n, x in listed.items() if freelist.used(n, x, self.reg.providers)]
         return {**({"steward": self.steward.report()} if self.steward else {}),
+                **({"exam": self.examiner.report()} if self.examiner else {}),
                 "public_list": {"source": freelist.URL, "used_here": ours,
                                 "not_used_here": {n: x for n, x in listed.items() if n not in ours}},
                 "enabled": self.every_s > 0, "last_run": self.st["last_run"] or None, "next_run": self.st["next_run"] or None,

@@ -334,8 +334,10 @@ It also reads the public list [awesome-free-llm-apis](https://github.com/amardee
 **The steward.** Up to 3 times a day (`INTELLO_STEWARD_PER_DAY`, 0 = off) the custodian gives the measurements of the last 30 days, the state of the accounts, the public list and its own earlier decisions to a `large` free model and asks what to change. The question is an ordinary `idle` task of the client `custodian`: free, within the same quotas, and after your work. It contains no client text. The model only proposes; the code decides:
 
 * only models that the custodian added can change; for curated ones it can only give advice;
-* `raise` (at most to `medium`) needs 20 runs, 90 % success and a mean client score of 0.85 over 10 scored runs; `lower` and `drop` need 10 runs with poor results; at most 3 changes per answer. Your `score` feedback is therefore what moves models up and down;
+* `raise` needs 20 runs, 90 % success and an exam (below) at least as good as the median of the `large` models that a person chose; from `lite` to `medium` a mean client score of 0.85 over 10 scored runs also does; `lower` and `drop` need 10 runs with poor results; at most 3 changes per answer. Your `score` feedback is therefore what moves models up and down;
 * every decision, made or refused, is kept with its figures under `steward` in `GET /models/changes`, together with the advice for the operator.
+
+**The exam.** Client scores say that an answer was usable, not that the model can think. So each model sits three papers of 13 small reasoning problems (then one a month), made fresh each time with answers computed by Lintello. A paper is an `idle` task of priority 0 and there are at most four an hour, so they come after your work. Marks are under `exam` in `GET /models/changes`; they count for tiers only, the matcher does not use them.
 
 `GET /models/changes` shows what it did (last 30 runs) and `POST /admin/custodian/run` runs it now. So model names can come and go: prefer `min_tier`, `needs` and `providers` over fixed `models` lists where you can. Entries curated in `config/models.json` are never edited; a person promotes a model by adding it there.
 

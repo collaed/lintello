@@ -32,7 +32,7 @@ STALLED_S = 60.0                 # no complete pass for this long: /ping and /he
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
-CANARY_TIMEOUT_S = 45
+CANARY_TIMEOUT_S = 120      # healthy models have taken 47 s for 100 tokens; two timeouts block a model for hours
 HTTP_MAX_BYTES = 5_000_000
 REASONING_HEADROOM = 2000     # extra max_tokens for a model seen to spend them on reasoning before it answers
 # some public APIs ask for an identifying User-Agent; the operator may add a contact address, we never invent one

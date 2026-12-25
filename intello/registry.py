@@ -52,6 +52,11 @@ class Account:
     # model id -> (credits per million input tokens, per million output tokens)
     credit_prices: dict = field(default_factory=dict, compare=False)
 
+    @property
+    def idle_slots(self) -> int:
+        """Calls idle work may have running at once: a model account with several slots keeps one for the other modes."""
+        return self.max_concurrency if self.max_concurrency == 1 or self.name.startswith("up:") else self.max_concurrency - 1
+
     def api_key(self, env=os.environ) -> str:
         for var in self.key_env:
             if env.get(var):

@@ -1508,7 +1508,7 @@ def test_a_model_does_not_pin_a_group_while_a_clearly_better_one_is_available():
         for i in range(10):
             e.perf.record(name, 100, "ok" if i < good else "invalid_output", 1.0, 5, f"{name}{i}", "write")
     group = dict(kind="write", key=None, group="book", affinity="prefer")
-    e.store.slot_free = lambda c: c.model.name != "mid"                    # mid is busy for a moment
+    e.store.slot_free = lambda c, idle=False: c.model.name != "mid"                    # mid is busy for a moment
     _, t = e.submit(**group)
     e.store.claim(t["task_id"], cand(e, "small"))
     assert e.store.row(t["task_id"])["affinity_met"] is None               # small (0.6) serves the task but not the whole book
@@ -1527,7 +1527,7 @@ def test_a_task_waits_a_little_for_a_good_model_instead_of_one_that_mostly_fails
     for i in range(10):
         e.perf.record("small", 100, "ok" if i < 3 else "invalid_output", 1.0, 5, f"s{i}", "write")
         e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
-    e.store.slot_free = lambda c: c.model.name != "mid"
+    e.store.slot_free = lambda c, idle=False: c.model.name != "mid"
     e.submit(kind="write", key=None, mode="normal", models=["small", "mid"])
     assert e.store.next_for(cand(e, "small")) is None
     e.t[0] += 200
@@ -1559,14 +1559,14 @@ def test_a_normal_task_also_waits_a_little_when_the_busy_model_is_clearly_better
     for i in range(10):
         e.perf.record("small", 100, "ok" if i < 6 else "invalid_output", 1.0, 5, f"s{i}", "write")
         e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
-    e.store.slot_free = lambda c: c.model.name != "mid"
+    e.store.slot_free = lambda c, idle=False: c.model.name != "mid"
     e.submit(kind="write", key="i", mode="idle", models=["small", "mid"])
     assert e.store.next_for(cand(e, "small"))                              # idle work: any usable model, volume counts
     e = env3()
     for i in range(10):
         e.perf.record("small", 100, "ok" if i < 6 else "invalid_output", 1.0, 5, f"s{i}", "write")
         e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
-    e.store.slot_free = lambda c: c.model.name != "mid"
+    e.store.slot_free = lambda c, idle=False: c.model.name != "mid"
     e.submit(kind="write", key="n", mode="normal", models=["small", "mid"])
     assert e.store.next_for(cand(e, "small")) is None
     e.t[0] += 200
@@ -1589,3 +1589,30 @@ def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
     assert first(slow=40.0) == "mid"
     assert first(slow=4.0) == "small"                                      # not much slower: the smaller model, as before
     assert first(slow=40.0, fast_ok=7) == "small"                          # faster but worse
+
+
+def test_the_last_of_several_slots_is_kept_for_normal_and_interactive_tasks():
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"]["max_concurrency"] = 2
+    reg["models"] = {"small": reg["models"]["small"]}
+    e = Env(env=ENV3, reg=reg)
+    hold = asyncio.Event()
+
+    async def slow(c, messages, max_tokens):
+        await hold.wait()
+        return llmcall.CallResult("ok", 5, 5, {})
+    e.worker.caller = slow
+    idle = [e.submit(key=None, mode="idle", prompt=f"i{i}")[1]["task_id"] for i in range(3)]
+
+    async def go():
+        await e.worker.tick()
+        await e.worker.tick()
+        running = [e.store.row(i)["status"] for i in idle]
+        normal = e.submit(key=None, mode="normal", prompt="chunk")[1]["task_id"]
+        await e.worker.tick()
+        started = e.store.row(normal)["status"]
+        hold.set()
+        await e.worker.drain()
+        return running, started
+    running, started = e.run(go())
+    assert sorted(running) == ["queued", "queued", "running"] and started == "running"

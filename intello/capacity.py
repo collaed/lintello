@@ -87,7 +87,7 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None, mode="inte
     if paid is not None and paid < model_calls:
         model_calls, why = paid, "credits"
     lat = perf.latency(cand.model.name) if perf else None
-    serial = within / _p50(perf, cand) * cand.account.max_concurrency
+    serial = within / _p50(perf, cand) * (cand.account.idle_slots if mode == "idle" else cand.account.max_concurrency)
     if serial < model_calls:
         model_calls, why = serial, ("one call at a time (measured latency)" if lat
                                     else "one call at a time (latency unknown, assumed)")
@@ -120,7 +120,7 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
         acct_sum[a] = acct_sum.get(a, 0) + cap[c.key]
         if cap[c.key]:
             fastest[a] = min(fastest.get(a, 10 ** 9), _p50(perf, c))
-    slots = {c.account.name: c.account.max_concurrency for c in cands}
+    slots = {c.account.name: c.account.idle_slots if mode == "idle" else c.account.max_concurrency for c in cands}
     bought = {}                                      # an account's credits go furthest on its cheapest usable model
     for c in cands:
         n = _credit_calls(gate, c, within, tpc, now, mode)

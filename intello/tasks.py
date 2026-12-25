@@ -76,7 +76,7 @@ class TaskStore:
         self._resolver = resolver  # test hook for netsafe
         self.perf = None           # optional Perf: learned per-model context ceilings
         self.canary = canary.Canary(gate)   # daily check per model; blocks the ones that fail
-        self.slot_free = lambda cand: True   # the worker tells which accounts have a call slot open
+        self.slot_free = lambda cand, idle=False: True   # the worker tells which accounts have a call slot open
         self._guarantee: dict = {}  # candidate key -> last starvation-guard use
         self._init()
 
@@ -1078,7 +1078,7 @@ class TaskStore:
                                                    or r["mode"] == "normal" and fit - mine >= PIN_GAP)
                        and now - max(r["queued_at"], r["retry_at"]) < BUSY_GRACE_S)
             # an `other` that would itself step aside for a faster model (_outpaced) is not worth waiting for
-            if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and (patient or self.slot_free(other))
+            if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and (patient or self.slot_free(other, r["mode"] == "idle"))
                     and self.static_ok(r, other) and not self._prefer_waits(r, other, now)
                     and self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now).allowed
                     and not self._outpaced(r, other, now)):

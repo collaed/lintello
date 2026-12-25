@@ -133,7 +133,7 @@ class Worker:
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
-        store.slot_free = lambda c: self.busy.get(c.account.name, 0) < c.account.max_concurrency
+        store.slot_free = self.slot_free
         self._stop = False
         self._paused_until = 0.0
         self._probing = False
@@ -374,6 +374,10 @@ class Worker:
             self.store.fail(tid, code, message, retryable=code != "invalid_output")
 
     # ---- matching loop -------------------------------------------------
+    def slot_free(self, cand, idle: bool = False) -> bool:
+        """May one more call start on this account? Idle work leaves the last of several slots to the other modes."""
+        return self.busy.get(cand.account.name, 0) < (cand.account.idle_slots if idle else cand.account.max_concurrency)
+
     async def tick(self):
         s = self.store
         now = s.clock()
@@ -386,21 +390,23 @@ class Worker:
         cands = sorted(self.reg.candidates(self.env), key=lambda c: (TIERS[c.model.tier], c.credits(1000)))  # small, then cheap models first
         for i, cand in enumerate(cands):
             acct = cand.account
-            if self.busy.get(acct.name, 0) >= acct.max_concurrency:
+            if not self.slot_free(cand):
                 continue
-            row = s.next_for(cand, now, queued, recent) if queued else None
+            idle_ok = self.slot_free(cand, idle=True)
+            waiting = queued if idle_ok else [q for q in queued if q["mode"] != "idle"]
+            row = s.next_for(cand, now, waiting, recent) if waiting else None
             if row:
                 # the account's slot goes to the most important task that any of its models can start, and for equal ones to
                 # a much faster model that is as good: a later candidate takes its own
                 rank = lambda r: round(s.effective_priority(r, now, recent))
-                if any(o.account is acct and (r := s.next_for(o, now, queued, recent)) and (
+                if any(o.account is acct and (r := s.next_for(o, now, waiting, recent)) and (
                         rank(r) > rank(row) or rank(r) == rank(row) and s.much_faster(o, cand, row)) for o in cands[i + 1:]):
                     continue
                 claimed = s.claim(row["task_id"], cand)
                 if claimed:
                     queued = [q for q in queued if q["task_id"] != row["task_id"]]
                     self._spawn(claimed, cand)
-            elif cand.model.kind == "llm" and self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
+            elif idle_ok and cand.model.kind == "llm" and self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
                 self._last_waste[cand.key] = now
                 s.note_wasted(cand, now)
 

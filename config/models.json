@@ -233,6 +233,7 @@
     "NVIDIA_API_KEY",
     "NVIDIA_API_KEY_2"
    ],
+   "max_concurrency": 2,
    "limits": [
     {
      "unit": "requests",

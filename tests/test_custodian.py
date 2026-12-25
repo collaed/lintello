@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from test_tasks import Env, T0  # noqa: E402
 from test_policies import ENV3, REG3, cand  # noqa: E402
-from intello import custodian as cu, llmcall, registry  # noqa: E402
+from intello import custodian as cu, freelist, llmcall, registry  # noqa: E402
 
 GOOD = '{"count": 42, "colour": "blue"}'
 CURATED = [("p1", "p1-1"), ("p2", "p2-1"), ("p3", "p3-1")]
@@ -25,8 +25,10 @@ def make(extra=(), curated=CURATED, status=None, answer=GOOD):
     e = Env(env=ENV3, reg=REG3, caller=caller)
     e.found = {"status": status or {p: "9 chat models" for p in ("p1", "p2", "p3")},
                "models": [rec(p, m) for p, m in curated] + list(extra)}
+    e.readme = ""
     e.path = os.path.join(os.path.dirname(e.gate.db_path), "auto.json")
-    e.cust = cu.Custodian(e.reg, e.gate, e.store.canary, e.path, lister=lambda env: e.found, every_s=86400)
+    e.cust = cu.Custodian(e.reg, e.gate, e.store.canary, e.path, lister=lambda env: e.found, every_s=86400,
+                           directory=lambda: e.readme)
     e.cust._raw = lambda: REG3
     e.worker.custodian = e.cust
     return e
@@ -162,3 +164,57 @@ def test_an_added_model_gets_its_providers_request_defaults():
     e.reg.providers["p1"]["request_defaults"] = {"reasoning": {"max_tokens": 1000}}
     e.run(e.cust.run())
     assert e.reg.models["nova-70b"].request_defaults == {"reasoning": {"max_tokens": 1000}}
+
+
+def entry(name, base, models="m-1, m-2", limits="30 RPM", note="Free gateway, no credit card.", pad=""):
+    return "\n".join(pad + x for x in (
+        f"### [{name}](https://{name.lower()}.example/docs) \U0001F1FA\U0001F1F8", "", f"> {note}", "", "| Detail | Info |", "|---|---|",
+        f"| **Free Models** | {models} |", f"| **Rate Limits** | {limits} ([source](https://{name.lower()}.example/limits)) |",
+        f"| **OpenAI Compat** | \u2705 Yes - `{base}` |", "", "---", ""))
+
+
+def readme(*entries):
+    return "# List\n\n## Providers\n\n" + "\n".join(entries) + "\n## Notes\n\n### Not a provider\n\ntext\n"
+
+
+def test_the_public_list_is_read_whatever_its_indentation():
+    got = freelist.parse(readme(entry("Alpha", "https://api.alpha.example/v1", note="Works with no API key and no account."),
+                                entry("Beta", "https://beta.example/v1", pad="  ")))
+    assert list(got) == ["Alpha", "Beta"]
+    assert got["Alpha"] == {"url": "https://alpha.example/docs", "api": "https://api.alpha.example/v1", "models": "m-1, m-2",
+                            "limits": "30 RPM (https://alpha.example/limits)", "no_key": True}
+    assert got["Beta"]["no_key"] is False and got["Beta"]["api"] == "https://beta.example/v1"
+
+
+def test_the_custodian_reports_what_changed_in_the_public_list_and_uses_none_of_it():
+    e = make()
+    e.reg.providers["p1"]["base_url"] = "https://api.alpha.example/v1"
+    alpha, beta, gamma = (entry(n, f"https://api.{n.lower()}.example/v1") for n in ("Alpha", "Beta", "Gamma"))
+    e.readme = readme(alpha, beta)
+    models = set(e.reg.models)
+    first = e.run(e.cust.run())["public_list"]
+    assert first == {"status": "2 providers", "new": [], "changed": [], "gone": []}          # the first reading is the baseline
+    e.readme = readme(alpha, entry("Beta", "https://api.beta.example/v1", limits="5 RPM"), gamma)
+    assert e.run(e.cust.run())["public_list"] == {
+        "status": "3 providers", "new": ["Gamma"], "gone": [],
+        "changed": [{"name": "Beta", "limits": ["30 RPM (https://beta.example/limits)", "5 RPM (https://beta.example/limits)"]}]}
+    r = e.cust.report()["public_list"]
+    assert r["used_here"] == ["Alpha"] and set(r["not_used_here"]) == {"Beta", "Gamma"}
+    assert set(e.reg.models) == models and "gamma" not in json.dumps(e.reg.providers).lower()
+
+
+@pytest.mark.parametrize("broken", ["", "404: Not Found", None])
+def test_an_unreadable_list_changes_nothing(broken):
+    e = make()
+    e.readme = readme(*(entry(n, f"https://api.{n.lower()}.example/v1") for n in ("Alpha", "Beta", "Gamma")))
+    e.run(e.cust.run())
+    good = e.readme
+    if broken is None:
+        def down():
+            raise OSError("no route")
+        e.cust.directory = down
+    e.readme = broken
+    rep = e.run(e.cust.run())
+    assert rep["public_list"]["status"].startswith("failed") and rep["public_list"]["gone"] == [] and rep["providers"]
+    e.cust.directory, e.readme = (lambda: good), good
+    assert e.run(e.cust.run())["public_list"] == {"status": "3 providers", "new": [], "changed": [], "gone": []}

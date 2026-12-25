@@ -329,6 +329,8 @@ Once a day (`INTELLO_CUSTODIAN_HOURS`, 0 = off) Lintello lists what each provide
 * a model that is no longer listed, or whose context window changed, is reported; the canary decides whether it still works;
 * a model it added that fails for a week is dropped and not retried for a month.
 
+It also reads the public list [awesome-free-llm-apis](https://github.com/amardeeplakshkar/awesome-free-llm-apis) and reports, under `public_list`, the providers that are new, changed or gone since the last run, which ones Lintello uses, and which of the others need no key (`no_key`, guessed from the wording). This is for a person to follow up: the list never adds a provider and Lintello never calls an address from it.
+
 `GET /models/changes` shows what it did (last 30 runs) and `POST /admin/custodian/run` runs it now. So model names can come and go: prefer `min_tier`, `needs` and `providers` over fixed `models` lists where you can. Entries curated in `config/models.json` are never edited; a person promotes a model by adding it there.
 
 ## 10. Errors

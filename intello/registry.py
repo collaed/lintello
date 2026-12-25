@@ -275,7 +275,7 @@ def load(path: str = None) -> Registry:
         raw = json.load(f)
     accounts = {
         n: Account(n, a["provider"], tuple(a["key_env"]), tuple(Rule.parse(r) for r in a.get("limits", [])),
-                   a.get("max_concurrency", 1), credit_prices=a.get("credits_per_m_tokens", {}))
+                   a.get("max_concurrency", 1), credit_prices=a.get("credits_per_m_tokens", {}), key_optional=a.get("key_optional", False))
         for n, a in raw["accounts"].items()
     }
     models = {}

@@ -150,7 +150,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 | Field | Meaning |
 |---|---|
-| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`) |
+| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`) |
 | `exclude_providers` | deny-list |
 | `models` | exact model names from `GET /models` (their order is also the start order for a group, 5b) |
 | `data` | `"any"` (default) or `"no_training"`: only providers declared `trains_on_inputs: false`. **Fails closed**: `unknown` is not admitted. |

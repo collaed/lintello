@@ -115,6 +115,19 @@ def test_the_workers_regular_check_asks_the_question():
     assert len(e.store.list("cl_custodian")) == 1
 
 
+@pytest.mark.parametrize("answer,score", [
+    (ch("raise", "nova-8b"), 0.0),                               # against the evidence it was shown
+    ({"changes": [], "advice": ["Look at a2."]}, None),          # nothing to measure
+    ({"hello": 1}, 0.0)])
+def test_its_own_answers_are_scored_so_that_the_best_model_gets_the_job(answer, score):
+    e = ready(answer)
+    e.steward.tick()
+    e.run(e.cycle())
+    tid = e.steward.st["task"]
+    e.steward.tick()
+    assert e.perf.task_runs(tid)[-1]["score"] == score
+
+
 def test_it_can_be_switched_off():
     e = ready(per_day=0)
     e.steward.tick()

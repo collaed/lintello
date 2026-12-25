@@ -99,7 +99,7 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
 async def chat(base_url: str, api_key: str, model_id: str, messages: list, max_tokens: int,
                defaults: dict | None = None, timeout: float = 120, transport=None) -> CallResult:
     body = {"model": model_id, "messages": messages, "max_tokens": max_tokens, **(defaults or {})}
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    headers = {**({"Authorization": f"Bearer {api_key}"} if api_key else {}), "Content-Type": "application/json"}
     if "openrouter" in base_url:
         headers["HTTP-Referer"] = os.environ.get("INTELLO_URL", "https://github.com/collaed/lintello")
         headers["X-Title"] = "Intello"

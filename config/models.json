@@ -59,6 +59,16 @@
    "data_policy": {
     "trains_on_inputs": "unknown"
    }
+  },
+  "kilo": {
+   "base_url": "https://ai-gateway.kilo.ai/api/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "its model list says mayTrainOnYourPrompts"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   }
  },
  "accounts": {
@@ -249,6 +259,20 @@
     }
    ],
    "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 30 a minute and 2000 a day are our own ceilings"
+  },
+  "kilo": {
+   "provider": "kilo",
+   "key_env": [],
+   "key_optional": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 180,
+     "mode": "rolling",
+     "per": "hour"
+    }
+   ],
+   "limits_source": "Kilo documentation, read 2026-12-25: 200 requests an hour per IP address on free models, without an account; 180 leaves room for other programs on this network"
   }
  },
  "models": {
@@ -1373,6 +1397,44 @@
    "limits_source": "account",
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
+  },
+  "beam-1.0@kilo": {
+   "provider": "kilo",
+   "model": "reflection/beam-contributor",
+   "tier": "medium",
+   "accounts": [
+    "kilo"
+   ],
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "context_window": 1048576
+  },
+  "solar-mini-4.5@kilo": {
+   "provider": "kilo",
+   "model": "upstage/solar-mini-4-5-free",
+   "tier": "medium",
+   "accounts": [
+    "kilo"
+   ],
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "context_window": 524288
   }
  },
  "upstreams": {

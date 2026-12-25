@@ -127,7 +127,12 @@ class Steward:
             if t and t["status"] in ("queued", "running"):
                 return
             if t and t["status"] == "done":
-                done = self.apply((t["result"] or {}).get("json"), t["model_used"], now)
+                answer = (t["result"] or {}).get("json")
+                done = self.apply(answer, t["model_used"], now)
+                if not isinstance(answer, dict) or not {"changes", "advice"} & set(answer):
+                    self.perf.feedback(self.st["task"], 0.0)
+                elif done:                         # the share of its proposals that the figures supported
+                    self.perf.feedback(self.st["task"], sum(d["applied"] for d in done) / len(done))
                 log.info("steward: %s", json.dumps([{k: d.get(k) for k in ("action", "model", "applied", "refused")} for d in done]))
             self.st["task"] = None
             self.cu.save()

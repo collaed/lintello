@@ -47,6 +47,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | cohere | cohere | COHERE_API_KEY | 20 req/minute rolling; 1000 req/month fixed (reset 00:00 UTC) |
 | cloudflare | cloudflare | CLOUDFLARE_API_KEY | 9800 credits (neurons)/day fixed (reset 00:00 UTC); 10,000 are free, more is billed on a paid plan |
 | openrouter | openrouter | OPENROUTER_API_KEY | 1000 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
+| kilo | kilo | none needed | 180 req/hour rolling (200 per IP address allowed) |
 
 ## Routable models (`config/models.json`)
 
@@ -99,6 +100,8 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | glm-5.3@or | `z-ai/glm-5.3:free` | large | 1.0M | 943k | json, reasoning, text, tools | openrouter | account-level |
 | nemotron-3-ultra@or | `nvidia/nemotron-3-ultra-550b-a55b:free` | large | 1.0M | 65k | json, reasoning, text, tools | openrouter | account-level |
 | nemotron-3.5-super-vl@or | `nvidia/nemotron-3.5-super-vl:free` | large | 1.0M | 131k | json, reasoning, text, tools, vision | openrouter | account-level |
+| beam-1.0@kilo | `reflection/beam-contributor` | medium | 1048k | 131k | json, reasoning, text, tools | kilo | account limit |
+| solar-mini-4.5@kilo | `upstage/solar-mini-4-5-free` | medium | 524k | 131k | json, reasoning, text, tools | kilo | account limit |
 
 ## Free-allotment models discovered but not enabled
 

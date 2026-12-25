@@ -824,6 +824,23 @@ def test_the_provider_finish_reason_is_read():
     assert asyncio.run(llmcall.chat("http://p.invalid", "k", "m", [], 5, transport=httpx.MockTransport(h))).cut
 
 
+def test_an_account_without_a_key_is_usable_and_sends_no_authorization():
+    reg = json.loads(json.dumps(REG3))
+    reg["accounts"]["a2"] = {"provider": "p2", "key_env": [], "key_optional": True, "limits": []}
+    e = Env(env={"K1": "x", "K3": "x"}, reg=reg)
+    e.submit(models=["mid"], mode="interactive")
+    e.run(e.cycle())
+    assert e.calls == ["mid"]
+    import httpx
+    seen = []
+
+    def h(r):
+        seen.append(r)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}]})
+    asyncio.run(llmcall.chat("http://p.invalid", "", "m", [], 5, transport=httpx.MockTransport(h)))
+    assert "authorization" not in seen[0].headers
+
+
 def test_truncated_is_in_the_event_feed_too():
     e = env3(caller=talker({"small": 9000}, []))
     e.submit(mode="interactive", output={"format": "text", "max_tokens": 500})

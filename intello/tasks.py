@@ -748,6 +748,11 @@ class TaskStore:
         with self._db() as c:
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             now = self.clock()
+            pin = self._pin(r) if r["affinity"] == "prefer" else None
+            if pin not in (None, model) and not c.execute(
+                    "SELECT 1 FROM tasks WHERE client_id=? AND grp=? AND status='done' AND model_used=? LIMIT 1",
+                    (r["client_id"], r["grp"], pin)).fetchone():
+                self._set_pin(c, r["client_id"], r["grp"], model, force=True)    # the pin never delivered: follow the work
             self._finish(c, r, "done", now, result=result, usage=usage, model=model)
             if r["cache_key"] and not usage.get("truncated"):
                 c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?,?,?)",

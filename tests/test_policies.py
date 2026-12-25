@@ -908,3 +908,34 @@ def test_learned_headroom_survives_a_restart_for_a_week():
     e.t[0] += 8 * 86400                       # the model may have changed since: find out again
     restart()
     assert once() == [200, 2200]
+
+
+def test_a_prefer_group_follows_the_model_that_does_the_work():
+    """The pinned model never delivered (429 all day); another one did. The next task of the job must not wait again."""
+    down = {"mid"}
+
+    async def reply(c, messages, max_tokens):
+        if c.model.name in down:
+            raise llmcall.ProviderError("rate_limit", 429, "slow down", 250)
+        return llmcall.CallResult("A complete text.", 10, 10, {})
+    e = env3(caller=reply)
+    kw = dict(group="book", affinity="prefer", affinity_wait_s=600, mode="interactive")
+
+    def run(key, **more):
+        _, t = e.submit(key=key, **kw, **more)
+        for n in range(20):
+            e.run(e.cycle())
+            if view(e, t)["status"] == "done":
+                return n * 60, view(e, t)["model_used"]
+            e.t[0] += 60
+    e.store.pin_group(e.client["client_id"], "book", "mid")
+    waited, first = run("a")
+    assert first != "mid" and waited >= 600
+    e.gate.hold(cand(e, "mid"), e.t[0] + 300, "429")
+    assert run("b") == (0, first)                                       # the group moved to the model that delivered
+    down.clear()
+    e.t[0] += 3600
+    e.gate.hold(cand(e, first), e.t[0] + 5000, "429")
+    assert run("c")[1] != first                                         # served elsewhere once...
+    e.t[0] += 5001
+    assert run("d")[1] == first                                         # ...a pin that has delivered stays

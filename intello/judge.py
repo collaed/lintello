@@ -40,7 +40,9 @@ class Judge:
         parts = {"ASSIGNMENT": "\n\n".join(x for x in (row["system"], row["prompt"], text) if x), "ANSWER": answer,
                  **({"WHAT COUNTS MOST": criteria} if criteria else {})}
         body = "\n\n".join(f"=== {k} ===\n{v}" for k, v in parts.items())
-        judges = [n for n, m in self.store.reg.models.items() if m.kind == "llm" and m.tier == "large" and not m.paid and n != model]
+        base = lambda n: n.split("@")[0]                 # the same model at another provider is still the author
+        judges = [n for n, m in self.store.reg.models.items()
+                  if m.kind == "llm" and m.tier == "large" and not m.paid and base(n) != base(model)]
         if len(body) > MAX_CHARS or not judges:
             return
         f = json.loads(row["filters"]) if row["filters"] else {}
@@ -54,6 +56,27 @@ class Judge:
                 "expires_at": iso(self.store.clock() + 86400)})
         except TaskError as e:
             log.info("judge: not asked: %s", e.body)
+
+    def marks(self, client_id: str, kind: str | None = None, model: str | None = None, limit: int = 100) -> list:
+        """The marks of a client's own answers, newest first, each with the judge's reason. The answer itself is at
+        GET /tasks/{id}; it is gone when the task was replaced or its result has expired, the mark is not."""
+        head = client_id + "/"
+        with self.store._db() as c:
+            rows = c.execute("SELECT key, result, model_used, finished_at, grp FROM tasks WHERE client_id=? AND kind=? AND status='done' "
+                             "AND result IS NOT NULL AND substr(grp,1,?)=? ORDER BY finished_at DESC",
+                             ("cl_" + CLIENT, KIND, len(head), head)).fetchall()
+        out = []
+        for r in rows:
+            got = json.loads(r["result"]).get("json")
+            run = next((x for x in reversed(self.perf.task_runs(r["key"])) if x["judged"] is not None), None)
+            if not run or not isinstance(got, dict) or kind not in (None, run["kind"]) or model not in (None, run["model"]):
+                continue
+            out.append({"task_id": r["key"], "kind": run["kind"], "model": run["model"], "mark": run["judged"],
+                        "flaws": got.get("flaws"), "answer_chars": run["chars"], "your_score": run["score"],
+                        "judged_by": r["model_used"], "at": iso(r["finished_at"])})
+            if len(out) >= limit:
+                break
+        return out
 
     def _keep(self, row, result, model):
         try:

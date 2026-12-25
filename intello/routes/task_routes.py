@@ -300,6 +300,12 @@ async def run_custodian():
     return await c.run()
 
 
+@router.get("/models/judged")
+async def judged(request: Request, kind: str = None, model: str = None, limit: int = 100):
+    """The judge's marks of your own answers, one by one, newest first."""
+    return {"marks": state["worker"].judge.marks(_client(request)["client_id"], kind, model, max(1, min(limit, 500)))}
+
+
 @router.get("/models/performance")
 async def performance(model: str = None, kind: str = None):
     """Learned behaviour per model: success and latency by input size, and the learned context ceiling.

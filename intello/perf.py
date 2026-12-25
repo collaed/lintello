@@ -29,7 +29,7 @@ OVERFLOW_MARGIN = 0.95
 HUNG_MIN_RUNS = 20
 LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
 SIZE_SPAN, SIZE_PRIOR = 1.3, 3   # fitness for one input size: runs within this factor, plus this many at the overall share
-JUDGED_MIN, JUDGED_PRIOR = 10, 5    # marks a kind needs before they count, and the weight of the average for each model
+JUDGED_MIN, JUDGED_PRIOR = 10, 5    # marks a model needs before they count for it, and the weight of the average
 FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
 
 
@@ -86,7 +86,7 @@ class Perf:
     def task_runs(self, task_id: str) -> list:
         """Every call made for one task, oldest first."""
         with self._db() as c:
-            return [dict(r) for r in c.execute("""SELECT ts, model, outcome, input_tokens, output_tokens, latency_s, score, judged, detail
+            return [dict(r) for r in c.execute("""SELECT ts, model, kind, outcome, input_tokens, output_tokens, latency_s, score, judged, chars, detail
                 FROM runs WHERE task_id=? ORDER BY id""", (task_id,))]
 
     def judge(self, task_id: str, mark: float) -> int:
@@ -183,8 +183,9 @@ class Perf:
         if n < JUDGED_MIN:
             return 1.0
         mean = sum(s for _, s in marks.values()) / n
-        level = lambda m: (marks.get(m, (0, 0))[1] + JUDGED_PRIOR * mean) / (marks.get(m, (0, 0))[0] + JUDGED_PRIOR)
-        best = max(map(level, marks))
+        enough = {m: x for m, x in marks.items() if x[0] >= JUDGED_MIN}     # one model's marks scatter by 0.28
+        level = lambda m: (enough[m][1] + JUDGED_PRIOR * mean) / (enough[m][0] + JUDGED_PRIOR) if m in enough else mean
+        best = max(map(level, [*enough, model]))
         return min(1.0, level(model) / best) if best else 1.0
 
     def fitness(self, model: str, kind: str, min_samples: int = 5, tokens: int | None = None) -> float | None:

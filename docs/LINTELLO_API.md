@@ -77,6 +77,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for a minute also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`). `earliest_start` is the soonest moment a model could take it; other tasks may still go first. `runs` lists every call made for the task, in any status: `model`, `outcome` (`ok`, `truncated`, `empty`, `invalid_output`, `timeout`, `server`, `overflow`), tokens, seconds, score, and `detail`: what was wrong with an answer that was not used. A failed task has `runs` in its own view too |
 | `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
+| `GET /models/judged[?kind=&model=&limit=]` | the judge's marks of your own answers with its reasons (section 8) |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling; per kind: quality, p50/p95 latency, answer size |
 | `GET /quota` | per model and rule: limit, used, remaining, `source` (`header`/`counted`), next refill/reset |
 | `GET /me` | your client id, limits, and the secret used to sign your callbacks |
@@ -280,10 +281,11 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 
 `POST /tasks/{id}/feedback {"score": 0.0–1.0}` after your own check (spelling fidelity, identification confirmed…). A score below 0.5 counts as a failure at that input size for that model and task `kind`. `GET /models/performance?model=<name>` shows success and latency per input-size band, the learned `learned_ceiling`, and `by_kind` quality. The ceiling is soft: it only redirects a task while another capable model exists, and only the last 30 days count.
 
-**Marks by a strong model (`judge`).** A client's own check mostly sees form, and then every model gets about the same score. Send `"judge": {"sample": 0.02, "criteria": "what matters most, optional"}` with your tasks and Lintello marks about 1 answer in 50 itself: an extra `idle` task of priority 0, by a free `large` model that did not write the answer, under your task's own `providers`, `exclude_providers` and `data` rules. The judge sees the assignment and the answer and is told that a longer answer is not a better one.
+**Marks by a strong model (`judge`).** A client's own check mostly sees form, and then every model gets about the same score. Send `"judge": {"sample": 0.02, "criteria": "what matters most, optional"}` with your tasks and Lintello marks about 1 answer in 50 itself: an extra `idle` task of priority 0, by a free `large` model that did not write the answer (nor the same model at another provider), under your task's own `providers`, `exclude_providers` and `data` rules. The judge sees the assignment and the answer and is told that a longer answer is not a better one.
 
 * Marks are kept apart from your score (`GET /models/performance`, `by_kind.<kind>.judged`: mean 0–1 and number) and do not count for `min_quality`.
-* From 10 marks per `kind` on they decide who goes first: a model's `fitness` is multiplied by its mark relative to the best marked model. Few marks count little, and an unmarked model counts as average. As before, this blocks nobody: when the better model is busy or out of quota, another one runs.
+* `GET /models/judged[?kind=&model=&limit=100]` lists the marks of your own answers one by one, newest first: `task_id`, `model`, `mark` (0–1), `flaws` (the judge's reason), `answer_chars`, `your_score`, `judged_by`. Read the answer with `GET /tasks/{task_id}`; it is gone if you replaced the task.
+* They decide who goes first once a model has 10 marks for the `kind`: its `fitness` is multiplied by its mark relative to the best marked model. A model with fewer marks counts as average. As before, this blocks nobody: when the better model is busy or out of quota, another one runs.
 * Answers with more than 60,000 characters of text around them are not marked. If no judge is free within a day, there is no mark.
 
 ## 8a. Sharing between clients

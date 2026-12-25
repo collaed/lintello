@@ -47,6 +47,26 @@ def test_a_sampled_answer_is_marked_and_the_clients_own_score_is_untouched():
     assert e.perf.by_kind("small")["write"]["judged"] == {"mean": 0.75, "n": 1}
 
 
+def test_a_client_can_read_its_own_marks_one_by_one():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    e = make(mark=2)
+    e.gate.reserve = 0
+    ids = [e.submit(key=k, judge={"sample": 1}, models=["small"], kind=k)[1]["task_id"] for k in ("write", "tag")]
+    for _ in range(4):
+        e.run(e.cycle())
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    mine = {"X-Intello-Client": e.client["name"]}
+    got = c.get("/api/v1/models/judged", headers=mine).json()["marks"]
+    assert sorted(m["task_id"] for m in got) == sorted(ids)
+    only = c.get("/api/v1/models/judged?kind=tag", headers=mine).json()["marks"]
+    assert [(m["task_id"], m["kind"], m["model"], m["mark"], m["flaws"], m["answer_chars"]) for m in only] == [(ids[1], "tag", "small", 0.25, "none", 10)]
+    assert c.get("/api/v1/models/judged", headers={"X-Intello-Client": "someone-else"}).json()["marks"] == []
+
+
 def test_nothing_is_marked_without_the_wish_or_outside_the_sample():
     e = make(draw=0.5)
     e.submit(kind="write")
@@ -67,6 +87,14 @@ def test_the_author_is_not_the_judge_and_the_clients_rules_hold():
     e.run(e.cycle())
     e.run(e.cycle())
     assert e.asked == [] and e.store.list("cl_custodian") == []
+
+
+def test_a_model_does_not_mark_itself_at_another_provider():
+    e = Env(env=ENV3, reg={**REG3, "models": {"nova@p1": _model("p1", "a1", "large"), "nova@p3": _model("p3", "a3", "large")}})
+    e.worker.judge = judge.Judge(e.store, e.perf, rng=lambda: 0.0)
+    e.submit(judge={"sample": 1}, models=["nova@p1"])
+    e.run(e.cycle())
+    assert e.store.list("cl_custodian") == []
 
 
 @pytest.mark.parametrize("bad", ["yes", 1, {}, {"sample": 0}, {"sample": 2}, {"sample": "x"}, {"sample": True}, {"sample": 0.1, "criteria": 3}])
@@ -103,6 +131,18 @@ def test_marks_rank_models_that_the_clients_score_cannot_tell_apart():
     _, t = e.submit(kind="write", mode="normal")
     e.run(e.cycle())
     assert e.store.row(t["task_id"])["model_used"] == "mid"
+
+
+def test_a_model_with_few_marks_counts_as_average():
+    """Seen live: three low marks pulled a model down by 30 %, while the marks of one model scatter by 0.28."""
+    e = make()
+    fill(e, "small", 20, 0.8)
+    fill(e, "mid", 20)
+    fill(e, "big", 20)
+    for i in range(3):
+        e.perf.judge(f"mid{i}", 0.0)
+    f = {m: e.perf.fitness(m, "write") for m in ("small", "mid", "big")}
+    assert f["mid"] == pytest.approx(f["big"]) and f["mid"] > 0.8
 
 
 def test_a_handful_of_marks_changes_nothing_yet():

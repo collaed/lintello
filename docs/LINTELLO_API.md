@@ -298,7 +298,7 @@ A large backlog can be submitted at once: with 100,000 queued tasks (simulated, 
 
 `GET /models?available=true&needs=vision&min_tier=medium&context_tokens=60000` returns each model with `declared_context`, `effective_context` (learned), `features`, `accounts` with live `quota`, `observed` statistics and `fits` (could it take that task now-ish). `kind` is `llm` or `http`. Filters are optional.
 
-Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute; `auth` = key rejected, 1 h, or no credit, 24 h; `model_gone` = retired, `no_quota` = no free quota and `no_access` = this model is closed to the account, all 24 h) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. `GET /quota` shows `held_reason` too.
+Each account entry also gives `held_until` with its `held_reason` (`429` = busy for a minute; `auth` = key rejected, 1 h, or no credit, 24 h; `model_gone` = retired, `no_quota` = no free quota and `no_access` = this model is closed to the account, all 24 h) and `max_concurrency`: **one call in flight per account** unless stated otherwise, so parallelism is bounded by the number of accounts, whatever the number of queued tasks. The slot goes to the most important task that any model of the account can start; for equal tasks a model that is as good and at least three times faster goes first. `GET /quota` shows `held_reason` too.
 
 ### 9a. How much can I submit? `GET /capacity`
 

@@ -1571,3 +1571,21 @@ def test_a_normal_task_also_waits_a_little_when_the_busy_model_is_clearly_better
     assert e.store.next_for(cand(e, "small")) is None
     e.t[0] += 200
     assert e.store.next_for(cand(e, "small"))
+
+
+def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
+    reg = copy.deepcopy(REG3)
+    reg["models"]["mid"].update(provider="p1", accounts=["a1"])           # small and mid share the one slot of a1
+    del reg["models"]["big"]
+
+    def first(slow, fast_ok=10):
+        e = Env(env=ENV3, reg=reg)
+        for i in range(10):
+            e.perf.record("small", 100, "ok", slow, 5, f"s{i}", "write")
+            e.perf.record("mid", 100, "ok" if i < fast_ok else "invalid_output", 2.0, 5, f"m{i}", "write")
+        e.submit(kind="write", key=None, mode="idle")
+        e.run(e.cycle())
+        return e.calls[0]
+    assert first(slow=40.0) == "mid"
+    assert first(slow=4.0) == "small"                                      # not much slower: the smaller model, as before
+    assert first(slow=40.0, fast_ok=7) == "small"                          # faster but worse

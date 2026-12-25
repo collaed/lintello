@@ -390,10 +390,11 @@ class Worker:
                 continue
             row = s.next_for(cand, now, queued, recent) if queued else None
             if row:
-                # the account's slot goes to the most important task that any of its models can start: a later one takes its own
+                # the account's slot goes to the most important task that any of its models can start, and for equal ones to
+                # a much faster model that is as good: a later candidate takes its own
                 rank = lambda r: round(s.effective_priority(r, now, recent))
-                if any(o.account is acct and (r := s.next_for(o, now, queued, recent)) and rank(r) > rank(row)
-                       for o in cands[i + 1:]):
+                if any(o.account is acct and (r := s.next_for(o, now, queued, recent)) and (
+                        rank(r) > rank(row) or rank(r) == rank(row) and s.much_faster(o, cand, row)) for o in cands[i + 1:]):
                     continue
                 claimed = s.claim(row["task_id"], cand)
                 if claimed:

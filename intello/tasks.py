@@ -1044,6 +1044,14 @@ class TaskStore:
         """perf.fitness of a model for this task: its kind and its input size."""
         return self.perf.fitness(model, r["kind"], tokens=r["context_tokens"] - json.loads(r["output"])["max_tokens"])
 
+    def much_faster(self, a, b, r) -> bool:
+        """Model a answers in a third of model b's time or less, and is about as good for this task."""
+        if not self.perf:
+            return False
+        la, lb = self.perf.latency(a.model.name), self.perf.latency(b.model.name)
+        return bool(la and lb and la["p50_s"] * SLOW_FACTOR < lb["p50_s"]
+                    and (self._fitness(a.model.name, r) or 0) > (self._fitness(b.model.name, r) or 0) - QUALITY_GAP)
+
     def _outclassed(self, r, cand, now) -> bool:
         """Step aside when another model that is free right now has clearly better results for this kind of task
         (perf.fitness). The gap needed grows with every tier up, so a larger model must earn its scarcer calls.

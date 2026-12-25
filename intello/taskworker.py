@@ -415,27 +415,28 @@ class Worker:
         queued = s._queued(now)
         recent = s._recent_runs(now)
         cands = sorted(self.reg.candidates(self.env), key=lambda c: (TIERS[c.model.tier], c.credits(1000)))  # small, then cheap models first
-        for i, cand in enumerate(cands):
-            acct = cand.account
-            if not self.slot_free(cand):
-                continue
-            idle_ok = self.slot_free(cand, idle=True)
-            waiting = queued if idle_ok else [q for q in queued if q["mode"] != "idle"]
-            row = s.next_for(cand, now, waiting, recent) if waiting else None
-            if row:
-                # the account's slot goes to the most important task that any of its models can start, and for equal ones to
-                # a much faster model that is as good: a later candidate takes its own
-                rank = lambda r: round(s.effective_priority(r, now, recent))
-                if any(o.account is acct and (r := s.next_for(o, now, waiting, recent)) and (
-                        rank(r) > rank(row) or rank(r) == rank(row) and s.much_faster(o, cand, row)) for o in cands[i + 1:]):
+        with self.gate.one_pass():
+            for i, cand in enumerate(cands):
+                acct = cand.account
+                if not self.slot_free(cand):
                     continue
-                claimed = s.claim(row["task_id"], cand)
-                if claimed:
-                    queued = [q for q in queued if q["task_id"] != row["task_id"]]
-                    self._spawn(claimed, cand)
-            elif idle_ok and cand.model.kind == "llm" and self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
-                self._last_waste[cand.key] = now
-                s.note_wasted(cand, now)
+                idle_ok = self.slot_free(cand, idle=True)
+                waiting = queued if idle_ok else [q for q in queued if q["mode"] != "idle"]
+                row = s.next_for(cand, now, waiting, recent) if waiting else None
+                if row:
+                    # the account's slot goes to the most important task that any of its models can start, and for equal ones to
+                    # a much faster model that is as good: a later candidate takes its own
+                    rank = lambda r: round(s.effective_priority(r, now, recent))
+                    if any(o.account is acct and (r := s.next_for(o, now, waiting, recent)) and (
+                            rank(r) > rank(row) or rank(r) == rank(row) and s.much_faster(o, cand, row)) for o in cands[i + 1:]):
+                        continue
+                    claimed = s.claim(row["task_id"], cand)
+                    if claimed:
+                        queued = [q for q in queued if q["task_id"] != row["task_id"]]
+                        self._spawn(claimed, cand)
+                elif idle_ok and cand.model.kind == "llm" and self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
+                    self._last_waste[cand.key] = now
+                    s.note_wasted(cand, now)
 
     def _spawn(self, row, cand):
         a = cand.account.name

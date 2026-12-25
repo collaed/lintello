@@ -1655,6 +1655,34 @@ def test_the_last_of_several_slots_is_kept_for_normal_and_interactive_tasks():
     assert sorted(running) == ["queued", "queued", "running"] and started == "running"
 
 
+def test_a_pass_reads_the_quota_once_however_many_tasks_wait():
+    """Seen live: 35 waiting tasks kept a whole core busy, and requests waited up to 9 s."""
+    import contextlib
+
+    def reads(n):
+        e = env3()
+        for i in range(n):
+            e.submit(key=None, mode="idle", prompt="x" * (10 + 40 * i))
+        for m in ("small", "mid", "big"):
+            for _ in range(100):
+                e.gate.record(cand(e, m), 10, "idle")                      # nothing left: every task waits
+        count, real = [0], (e.gate._db, e.gate.pacer._db)
+
+        def counted(db):
+            @contextlib.contextmanager
+            def inner():
+                count[0] += 1
+                with db() as c:
+                    yield c
+            return inner
+        e.gate._db, e.gate.pacer._db = map(counted, real)
+        e.run(e.worker.tick())
+        assert not e.worker.busy or not any(e.worker.busy.values())
+        return count[0]
+    few, many = reads(2), reads(30)
+    assert few and many <= few + 5
+
+
 def test_two_names_of_one_model_share_one_allotment():
     """Google serves gemini-2.5-flash from the daily calls of gemini-3.5-flash-lite."""
     from intello import capacity

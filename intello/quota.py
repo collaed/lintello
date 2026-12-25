@@ -25,6 +25,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as dtime, timedelta
+from functools import wraps
 from zoneinfo import ZoneInfo
 
 from .log import log
@@ -93,7 +94,23 @@ def fixed_bounds(rule, now: float) -> tuple[float, float]:
 UNUSABLE = ("model_gone", "no_quota", "no_access", "auth")   # hold reasons that waiting does not cure, unlike a 429
 
 
+def _once_per_pass(fn):
+    """Inside Gate.one_pass() the same question about a candidate is answered from memory."""
+    @wraps(fn)
+    def ask(self, cand, *args):
+        memo = self._memo
+        if memo is None:
+            return fn(self, cand, *args)
+        key = (fn.__name__, cand.key, *args)
+        if key not in memo:
+            memo[key] = fn(self, cand, *args)
+        return memo[key]
+    return ask
+
+
 class Gate:
+    _memo: dict | None = None
+
     def __init__(self, registry, db_path: str | None = None, clock=time.time, env=os.environ):
         self.reg = registry
         self.db_path = db_path or DB_PATH
@@ -117,6 +134,16 @@ class Gate:
             conn.commit()
         finally:
             conn.close()
+
+    @contextmanager
+    def one_pass(self):
+        """For the matcher, which asks about every task, model and account without a pause: nothing changes meanwhile, so
+        each fact is read from the database once and not once per task."""
+        self._memo = {}
+        try:
+            yield
+        finally:
+            self._memo = None
 
     def _init(self):
         with self._db() as c:
@@ -201,6 +228,7 @@ class Gate:
             return c.execute("DELETE FROM holds WHERE account=? AND (? IS NULL OR model IN (?, ?))",
                              (account, model, model, m.quota_of if m else None)).rowcount
 
+    @_once_per_pass
     def held_until(self, cand, now=None) -> float | None:
         now = self.clock() if now is None else now
         with self._db() as c:
@@ -208,6 +236,7 @@ class Gate:
                              (cand.account.name, cand.model.name, cand.quota_model, now)).fetchall()
         return max((r["until"] for r in rows), default=None)
 
+    @_once_per_pass
     def held_reason(self, cand, now=None) -> str | None:
         """Why the candidate is held (429, auth, model_gone, ...): the reason of the longest active hold."""
         now = self.clock() if now is None else now
@@ -303,6 +332,7 @@ class Gate:
             rem = min(rule.amount, rem + (now - o["observed_at"]) * rate)
         return max(0.0, rem - spent), reset, rate if bucket else None
 
+    @_once_per_pass
     def _state(self, cand, rule, scope, now) -> dict:
         """Used / remaining / next time capacity returns for one rule."""
         acct = cand.account.name
@@ -362,6 +392,7 @@ class Gate:
         left = max(0.0, min(1.0, (st["next_reset"] - now) / rule.window_s)) if rule.mode == "fixed" else 1.0
         return self.reserve_share(rule) * rule.amount * left
 
+    @_once_per_pass
     def _idle_threshold(self, cand, rule, scope, now) -> float:
         """The share idle work leaves free: the interactive reserve, a little spare, and half of what other modes used in one
         window (measured over the last day at most). Never more than idle_pressure_threshold."""
@@ -372,6 +403,10 @@ class Gate:
                              (cand.account.name, now - span, *([scope] if scope else []))).fetchone()[0] or 0
         return round(min(self.threshold, self.reserve_share(rule) + IDLE_SPARE + 0.5 * used * (rule.window_s / span) / rule.amount), 6)
 
+    @_once_per_pass
+    def _pace(self, cand, mode, now):
+        return self.pacer.check(cand.key, mode, now)
+
     # ---- decisions -----------------------------------------------------
     def check(self, cand, tokens: int = 0, mode: str = "idle", now=None) -> Decision:
         now = self.clock() if now is None else now
@@ -380,7 +415,7 @@ class Gate:
             return Decision(False, hold, [
                 f"on hold after {self.held_reason(cand, now) or 'an error'} until "
                 f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(hold))}"])
-        ok, until, why = self.pacer.check(cand.key, mode, now)
+        ok, until, why = self._pace(cand, mode, now)
         if not ok:
             return Decision(False, until, [why])
         waits, reasons, source, blocking = [], [], "counted", []

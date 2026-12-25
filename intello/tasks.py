@@ -1250,7 +1250,8 @@ class TaskStore:
         start = max(parse_ts(view["queued_at"]), parse_ts(view["not_before"]) or 0)
         if view["status"] != "queued" or self.clock() - start < WAITING_AFTER_S:
             return None
-        x = self.explain(client_id, view["task_id"])
+        with self.gate.one_pass():
+            x = self.explain(client_id, view["task_id"])
         rows = [r for r in x["candidates"] if r["reasons"]]
         if x["summary"].startswith("your own ceiling") or not rows or any(r["can_run_now"] for r in x["candidates"]):
             return x["summary"]

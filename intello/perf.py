@@ -174,8 +174,11 @@ class Perf:
     def _standing(self, c, model: str, kind: str, since: float) -> float:
         """How the judge's marks place this model among those marked for the kind: 1 = the best. Few marks count little,
         and a model without any counts as average."""
-        marks = {r[0]: (r[1], r[2]) for r in c.execute("SELECT model, COUNT(judged), SUM(judged) FROM runs WHERE kind=? AND ts>? "
-                                                       "AND judged IS NOT NULL GROUP BY model", (kind, since))}
+        hit = self._fit.get(("marks", kind))            # the same for every model of the kind
+        if not hit or self.clock() - hit[0] >= 60:
+            hit = self._fit["marks", kind] = (self.clock(), {r[0]: (r[1], r[2]) for r in c.execute(
+                "SELECT model, COUNT(judged), SUM(judged) FROM runs WHERE kind=? AND ts>? AND judged IS NOT NULL GROUP BY model", (kind, since))})
+        marks = hit[1]
         n = sum(k for k, _ in marks.values())
         if n < JUDGED_MIN:
             return 1.0

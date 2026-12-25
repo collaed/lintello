@@ -1663,3 +1663,23 @@ def test_a_hung_call_to_a_fast_model_is_given_up_early():
     assert limit(small) == 120                                          # perhaps it is slow now, not hung: the next call may take its time
     e.gate.succeeded(small)
     assert limit(small) == 30
+
+
+def test_one_hung_call_does_not_slow_an_account_down_but_two_in_a_row_do():
+    """Seen live: 12 of 13 hangs were alone, the next call answered normally; each cost a pause and a lower speed."""
+    e = env3()
+    small = cand(e, "small")
+    state = lambda: e.gate.pacer.state(small.key)
+    for _ in range(5):
+        e.gate.record(small, 10, "interactive")
+        e.t[0] += 5
+    e.gate.failed(small, None, "timeout")
+    assert state()["state"] == "normal" and not state()["safe_interval_s"] and state()["failures_in_a_row"] == 1
+    assert e.gate.check(small, 10, "interactive").allowed
+    e.gate.succeeded(small)
+    e.gate.failed(small, None, "timeout")
+    assert e.gate.check(small, 10, "interactive").allowed                    # alone again
+    e.gate.failed(small, None, "timeout")
+    assert state()["state"] == "cooling" and not e.gate.check(small, 10, "interactive").allowed
+    e.gate.failed(cand(e, "mid"), None, "HTTP 503")                     # an error that the provider states is believed at once
+    assert e.gate.pacer.state(cand(e, "mid").key)["state"] == "cooling"

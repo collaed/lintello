@@ -82,7 +82,7 @@ class Pacer:
         now = self.clock() if now is None else now
         with self._db() as c:
             r = self._get(c, key)
-        if not r or (r["fails"] == 0 and r["cap_interval"] is None):
+        if not r or (r["fails"] == 0 and r["cap_interval"] is None and not r["in_a_row"]):
             return {"state": "normal"}
         return {"state": "cooling" if now < r["cooldown_until"] else "recovering" if r["cap_interval"] else "normal",
                 "failures": r["fails"], "failures_in_a_row": r["in_a_row"], "cooldown_until": r["cooldown_until"] or None,
@@ -101,6 +101,10 @@ class Pacer:
         observed = max((calls[-1] - calls[0]) / (len(calls) - 1), 0.05) if len(calls) >= 2 else None
         with self._db() as c:
             r = self._get(c, key)
+            if reason == "timeout" and not (r and (r["fails"] or r["in_a_row"])):      # one hung call: remember it, nothing more
+                c.execute("INSERT INTO pacing (key, fails, streak, cooldown_until, last_call, last_change, reason, in_a_row) VALUES "
+                          "(?,0,0,0,0,?,?,1) ON CONFLICT(key) DO UPDATE SET in_a_row=1, reason=excluded.reason", (key, now, reason))
+                return now
             fails = (r["fails"] if r else 0) + 1
             # the pace that just failed: what we measured, or the ramped pace we were holding, whichever was slower
             held = r["interval"] if r and r["cap_interval"] and now >= r["cooldown_until"] else 0

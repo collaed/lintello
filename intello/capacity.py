@@ -91,17 +91,20 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None, mode="inte
 
 
 def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | None = None, data: str = "any",
-             mode: str = "interactive", kind: str | None = None, client_id: str | None = None) -> dict:
+             mode: str = "interactive", kind: str | None = None, client_id: str | None = None,
+             min_tier: str = "lite") -> dict:
     """`data="no_training"` reports only the providers such a task may use; queued work is still assigned over all.
-    `mode` leaves out what that mode must keep free, `kind` the models that never gave a usable answer for it, and
-    `client_id` adds `you`: that client's part when the calls are shared by weight."""
+    `mode` leaves out what that mode must keep free, `kind` the models that never gave a usable answer for it, `min_tier`
+    the smaller models, and `client_id` adds `you`: that client's part when the calls are shared by weight."""
     now = store.clock() if now is None else now
     cands = store.reg.candidates(store.env)
     http = {c.account.name for c in cands if c.model.kind == "http"}
     cap, acct_cap, limit = {}, {}, {}
     for c in cands:
         useless = kind and perf and c.model.kind == "llm" and perf.fitness(c.model.name, kind) == 0
-        mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now, "no usable answers for this kind" if useless else
+        small = c.model.kind == "llm" and TIERS.index(c.model.tier) < TIERS.index(min_tier)
+        mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now, "below min_tier" if small else
+                                      "no usable answers for this kind" if useless else
                                       store.canary and store.canary.blocked(c), mode)
         cap[c.key], limit[c.key] = int(mc), why          # finite: the one-call-at-a-time cap always applies
         if ac is not None:
@@ -177,7 +180,7 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
            "committed": sum(m["committed"] for m in by_model.values()),
            "free": sum(acct_left[a] for a in shown)}
     you = store.own_share(client_id, mode, tot["calls"], within, now) if client_id else None
-    return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc, "data": data, "mode": mode, "kind": kind,
+    return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc, "data": data, "mode": mode, "kind": kind, "min_tier": min_tier,
             **({"you": you} if you else {}),
             "totals": {**tot, "queued_not_covered": uncovered, "queued_due_after_horizon": beyond},
             "by_provider": by_provider, "by_tier": by_tier, "by_model": by_model, "by_upstream": upstreams,

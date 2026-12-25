@@ -196,11 +196,11 @@ CAP_TTL_S = 45
 
 @router.get("/capacity")
 async def capacity(request: Request, within: float = 3600, tokens_per_call: int = 1500, data: str = "any",
-                   mode: str = "interactive", kind: str = None):
+                   mode: str = "interactive", kind: str = None, min_tier: str = "lite"):
     """How many calls the free tiers can serve in the next `within` seconds (default 1 h, max 7 days), per tier and
     per model, split into `committed` (spoken for by queued work, all clients) and `free`. `data=no_training`
     counts only what a task with that data policy may use; `mode` leaves out what that mode must keep free, `kind` the
-    models that never gave a usable answer for it. `you` is the calling client's expected part. Cached for 45 s;
+    models that never gave a usable answer for it, `min_tier` the smaller models. `you` is the calling client's expected part. Cached for 45 s;
     `computed_at` says how fresh it is, so there is no point polling faster."""
     from .. import capacity as cap
     if not 60 <= within <= 7 * 86400:
@@ -211,12 +211,14 @@ async def capacity(request: Request, within: float = 3600, tokens_per_call: int 
         raise TaskError(422, "invalid_task", "data must be any or no_training")
     if mode not in ("interactive", "normal", "idle"):
         raise TaskError(422, "invalid_task", "mode must be interactive, normal or idle")
+    if min_tier not in TIERS:
+        raise TaskError(422, "invalid_task", f"min_tier must be one of {list(TIERS)}")
     st, cid = _store(), _client(request)["client_id"]
-    key = (id(st), round(within), tokens_per_call, data, mode, kind, cid)
+    key = (id(st), round(within), tokens_per_call, data, mode, kind, min_tier, cid)
     hit = _CAP_CACHE.get(key)
     if not hit or st.clock() - hit["computed_at"] >= CAP_TTL_S:
         hit = _CAP_CACHE[key] = cap.forecast(st, state["gate"], state["perf"], within, tokens_per_call, data=data,
-                                              mode=mode, kind=kind, client_id=cid)
+                                              mode=mode, kind=kind, client_id=cid, min_tier=min_tier)
     return {**hit, "computed_at": iso(hit["computed_at"]), "age_s": round(st.clock() - hit["computed_at"], 1),
             "cache_ttl_s": CAP_TTL_S}
 

@@ -1062,7 +1062,7 @@ class TaskStore:
                 ON CONFLICT(candidate, day) DO UPDATE SET wasted_samples=wasted_samples+1""", (cand.key, day))
 
     def own_share(self, client_id: str, mode: str, calls: int, within: float, now: float) -> dict:
-        """What a client may expect of `calls` when every client with queued model tasks, or calls in the last hour, takes part."""
+        """What a client may expect of `calls` when every client with queued model tasks, or 10 calls in the last hour, takes part."""
         with self._db() as c:
             q = {r[0]: r[1] for r in c.execute("""SELECT client_id, COUNT(*) FROM tasks INDEXED BY tasks_queue WHERE status='queued'
                 AND needs NOT LIKE '["upstream:%' GROUP BY 1""")}
@@ -1072,7 +1072,7 @@ class TaskStore:
             cap = c.execute("SELECT idle_per_day FROM clients WHERE client_id=?", (client_id,)).fetchone()
             day = c.execute("""SELECT COUNT(*) FROM tasks WHERE client_id=? AND status='done' AND started_at>?
                 AND needs NOT LIKE '["upstream:%'""", (client_id, now - 86400)).fetchone()[0]
-        others = (set(q) | set(ran)) - {client_id}
+        others = (set(q) | {k for k, n in ran.items() if n >= 10}) - {client_id}        # a few calls an hour take no share
         mine = w.get(client_id, 1.0)
         share = mine / (mine + sum(w.get(o, 1.0) for o in others))
         n, cap = int(calls * share), cap["idle_per_day"] if cap else None

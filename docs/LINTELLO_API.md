@@ -290,7 +290,7 @@ A free slot goes to the task with the highest score: mode first (`interactive` a
 
 **Your own ceiling.** `PUT /me/limits` with `{"idle_per_day": 2000}`: at most that many of your `idle` model tasks start per 24 hours (rolling), the rest stay queued and say so in `waiting`. `normal`, `interactive` and upstream tasks do not count. `null` removes it. Fair share looks at the last hour only, so a client alone at night can use up a daily limit; set a ceiling to leave part of it for others.
 
-**Sizing a job.** `GET /capacity?within=86400&mode=idle&kind=write` answers with `you`: `share` (by weight, among the clients with queued work or calls in the last hour), `calls` (your part of what `idle` work may use, your ceiling included), `queued`, and `done_last_24h`, what really got done: trust that figure over the forecast once you have a day of history.
+**Sizing a job.** `GET /capacity?within=86400&mode=idle&kind=write&min_tier=medium&tokens_per_call=5000` answers with `you`: `share` (by weight, among the clients with queued work or at least 10 calls in the last hour), `calls` (your part of what `idle` work may use, your ceiling included), `queued`, and `done_last_24h`, what really got done: trust that figure over the forecast once you have a day of history.
 
 A large backlog can be submitted at once: with 100,000 queued tasks (simulated, 18 KB prompts) one scheduler pass takes about 0.1 s.
 
@@ -310,7 +310,7 @@ Each account entry also gives `held_until` with its `held_reason` (`429` = busy 
 * `by_provider`: the same per provider, with its declared `trains_on_inputs`; these figures do add up to `totals`.
 * `&data=no_training` counts only what a task with that data policy may use (default `data=any`), so the cost of the policy is the difference between two numbers.
 
-* `&mode=idle` (or `normal`) leaves out what that mode must keep free; the default counts the whole budget, as an `interactive` task may use it. `&kind=write` leaves out models that never gave a usable answer for that kind. `you` is your own part (section 8a).
+* `&mode=idle` (or `normal`) leaves out what that mode must keep free; the default counts the whole budget, as an `interactive` task may use it. `&kind=write` leaves out models that never gave a usable answer for that kind, `&min_tier=medium` the smaller ones. `you` is your own part (section 8a).
 
 Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only returns the same answer. It is an estimate (one call per task, no new submissions, no retries), so `free` is an upper bound. Pick `expires_at` from it: if `free` for your tier over 24 h is 300 and you have 400 items, about 100 will expire.
 

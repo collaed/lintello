@@ -1213,6 +1213,7 @@ def test_capacity_shows_a_clients_own_share_for_a_mode():
     assert f("idle")["you"]["calls"] == 20 and f("normal")["you"]["calls"] == 120
     for k in range(6):
         e.perf.record("big", 100, "empty", 1, 50, f"t{k}", "write")
+    assert f("idle", min_tier="medium")["totals"]["calls"] == 140       # without `small`
     assert f("idle", kind="write")["totals"]["calls"] == 140            # `big` never gave an answer for this kind
 
 

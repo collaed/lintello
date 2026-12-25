@@ -616,7 +616,7 @@ def test_legacy_sync_calls_feed_the_gate():
     gatebridge.observe_response(legacy, 429, {"retry-after": "90", "x-ratelimit-remaining-requests": "0"})
     tiny = [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]
     assert e.gate.held_until(tiny) is None                     # hold is on the legacy model name, not 'tiny'
-    assert e.gate.held_until(type("C", (), {"account": tiny.account, "model": type("M", (), {"name": "some-other-model"})})()) is not None
+    assert e.gate.held_until(type("C", (), {"account": tiny.account, "model": type("M", (), {"name": "some-other-model"}), "quota_model": "some-other-model"})()) is not None
 
 
 def test_quality_per_model_and_kind():

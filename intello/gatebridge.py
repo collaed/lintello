@@ -17,7 +17,7 @@ from .registry import Candidate
 _Mod = namedtuple("_Mod", "name model_id")
 
 
-class _Shim(namedtuple("_Shim", "account model key")):
+class _Shim(namedtuple("_Shim", "account model key quota_model")):
     credits = Candidate.credits
 
 
@@ -34,7 +34,9 @@ def _cand(provider):
         return None
     for a in reg.accounts.values():
         if a.provider == provider.provider.replace("google_cloud", "google") and provider.env_key in a.key_env:
-            return _Shim(a, _Mod(provider.model_id, provider.model_id), f"{a.name}/{provider.model_id}")
+            name = provider.model_id
+            m = reg.models.get(name)
+            return _Shim(a, _Mod(name, name), f"{a.name}/{name}", m and m.quota_of or name)
     return None
 
 

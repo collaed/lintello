@@ -1616,3 +1616,32 @@ def test_the_last_of_several_slots_is_kept_for_normal_and_interactive_tasks():
         return running, started
     running, started = e.run(go())
     assert sorted(running) == ["queued", "queued", "running"] and started == "running"
+
+
+def test_two_names_of_one_model_share_one_allotment():
+    """Google serves gemini-2.5-flash from the daily calls of gemini-3.5-flash-lite."""
+    from intello import capacity
+    r = copy.deepcopy(REG3)
+    day = [{"unit": "requests", "amount": 10, "per": "day", "mode": "fixed", "reset": {"at": "00:00", "tz": "UTC"}}]
+    r["models"]["small"]["limits"] = r["models"]["mid"]["limits"] = day
+    r["models"]["mid"].update(provider="p1", accounts=["a1"], quota_of="small")
+    e = Env(env=ENV3, reg=r)
+    small, mid = cand(e, "small"), cand(e, "mid")
+    day_calls = lambda: capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0)["by_provider"]["p1"]["calls"]
+    assert day_calls() == 10                                            # not 20
+    for c in (small, mid, mid):
+        e.gate.record(c, 100, "interactive")
+    assert {x["model"]: x["rules"][0]["used"] for x in e.gate.snapshot() if x["account"] == "a1"} == {"small": 3, "mid": 3}
+    e.gate.hold(mid, T0 + 500, "model_gone")                            # one name can be retired while the other works
+    assert e.gate.held_until(small) is None and e.gate.held_until(mid)
+    e.gate.release("a1", "mid")
+    e.gate.refused(mid, llmcall.ProviderError("rate_limit", 429, "", 5000, daily_limit=10))
+    assert e.gate.held_until(small) == e.gate.held_until(mid) == T0 + 5000
+    assert e.gate.release("a1", "mid") == 1 and e.gate.held_until(small) is None
+
+
+def test_quota_of_must_name_a_model_with_the_same_provider():
+    r = copy.deepcopy(REG3)
+    r["models"]["mid"]["quota_of"] = "nope"
+    with pytest.raises(ValueError, match="quota_of"):
+        Env(env=ENV3, reg=r)

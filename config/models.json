@@ -464,6 +464,7 @@
     "vision"
    ],
    "max_output_tokens": 65536,
+   "quota_of": "gemini-3.5-flash-lite",
    "limits": [
     {
      "unit": "requests",

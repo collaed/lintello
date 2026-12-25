@@ -141,7 +141,7 @@ class Gate:
         now = self.clock() if now is None else now
         with self._db() as c:
             c.execute("INSERT INTO usage (account, model, ts, tokens, mode, credits) VALUES (?,?,?,?,?,?)",
-                      (cand.account.name, cand.model.name, now, int(tokens), mode, cand.credits(tokens, out_tokens)))
+                      (cand.account.name, cand.quota_model, now, int(tokens), mode, cand.credits(tokens, out_tokens)))
             c.execute("DELETE FROM usage WHERE ts < ?", (now - KEEP_S,))
         if headers:
             self.observe(cand, headers, now)
@@ -161,11 +161,11 @@ class Gate:
                 ON CONFLICT(account, model) DO UPDATE SET remaining_requests=excluded.remaining_requests,
                 remaining_tokens=excluded.remaining_tokens, reset_requests_at=excluded.reset_requests_at,
                 reset_tokens_at=excluded.reset_tokens_at, observed_at=excluded.observed_at""",
-                      (cand.account.name, cand.model.name, rr, rt,
+                      (cand.account.name, cand.quota_model, rr, rt,
                        now + dr if dr is not None else None, now + dt if dt is not None else None, now))
 
     def hold(self, cand, until: float, reason: str = "429", scope: str = "model"):
-        model = cand.model.name if scope == "model" else ""
+        model = {"model": cand.model.name, "quota": cand.quota_model}.get(scope, "")
         with self._db() as c:
             c.execute("""INSERT INTO holds VALUES (?,?,?,?) ON CONFLICT(account, model)
                 DO UPDATE SET until=excluded.until, reason=excluded.reason""",
@@ -176,41 +176,42 @@ class Gate:
         the cause. Anything else is a matter of pace."""
         now = self.clock() if now is None else now
         if e.daily_limit:
-            self._stated[(cand.account.name, cand.model.name)] = (e.daily_limit, now)
+            self._stated[(cand.account.name, cand.quota_model)] = (e.daily_limit, now)
             with self._db() as c:
-                c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.model.name, e.daily_limit, now))
+                c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.quota_model, e.daily_limit, now))
         else:
             calls = self.recent_calls(cand, now)
             per_min = min((r.amount for r, _ in self._rules(cand) if r.unit == "requests" and r.mode == "rolling" and r.window_s == 60), default=0)
             if e.retry_after and len(calls) <= per_min / 2:
                 calls = []              # far below the known rate: another user of the key, not our pace; just wait as told
             self.pacer.failure(cand.key, calls, e.retry_after, "429", now)
-        self.hold(cand, now + (e.retry_after or 60), "429")
+        self.hold(cand, now + (e.retry_after or 60), "429", "quota")
 
     def release(self, account: str, model: str | None = None) -> int:
         """Operator override: lift the holds of an account (e.g. credit was topped up), or of one of its models."""
+        m = self.reg.models.get(model)
         with self._db() as c:
-            return c.execute("DELETE FROM holds WHERE account=? AND (? IS NULL OR model=?)",
-                             (account, model, model)).rowcount
+            return c.execute("DELETE FROM holds WHERE account=? AND (? IS NULL OR model IN (?, ?))",
+                             (account, model, model, m.quota_of if m else None)).rowcount
 
     def held_until(self, cand, now=None) -> float | None:
         now = self.clock() if now is None else now
         with self._db() as c:
-            rows = c.execute("SELECT until FROM holds WHERE account=? AND model IN (?, '') AND until > ?",
-                             (cand.account.name, cand.model.name, now)).fetchall()
+            rows = c.execute("SELECT until FROM holds WHERE account=? AND model IN (?, ?, '') AND until > ?",
+                             (cand.account.name, cand.model.name, cand.quota_model, now)).fetchall()
         return max((r["until"] for r in rows), default=None)
 
     def held_reason(self, cand, now=None) -> str | None:
         """Why the candidate is held (429, auth, model_gone, ...): the reason of the longest active hold."""
         now = self.clock() if now is None else now
         with self._db() as c:
-            r = c.execute("""SELECT reason FROM holds WHERE account=? AND model IN (?, '') AND until > ?
-                ORDER BY until DESC LIMIT 1""", (cand.account.name, cand.model.name, now)).fetchone()
+            r = c.execute("""SELECT reason FROM holds WHERE account=? AND model IN (?, ?, '') AND until > ?
+                ORDER BY until DESC LIMIT 1""", (cand.account.name, cand.model.name, cand.quota_model, now)).fetchone()
         return r["reason"] if r else None
 
     def recent_calls(self, cand, now=None) -> list:
         now = self.clock() if now is None else now
-        return [r["ts"] for r in self._rows(cand.account.name, cand.model.name, now - 60)]
+        return [r["ts"] for r in self._rows(cand.account.name, cand.quota_model, now - 60)]
 
     def failed(self, cand, retry_after=None, reason="429", now=None):
         """The service pushed back: cool down, and learn a safe pace below the one that failed."""
@@ -235,14 +236,14 @@ class Gate:
     # ---- rule evaluation -----------------------------------------------
     def _rules(self, cand):
         """(rule, model_scope) pairs; model_scope None = whole account."""
-        amount, ts = self._stated.get((cand.account.name, cand.model.name), (0, 0))
+        amount, ts = self._stated.get((cand.account.name, cand.quota_model), (0, 0))
         stated = amount if self.clock() - ts < STATED_DAYS * 86400 else 0
-        rs = [(replace(r, amount=stated) if stated and r.unit == "requests" and r.window_s == 86400 else r, cand.model.name)
+        rs = [(replace(r, amount=stated) if stated and r.unit == "requests" and r.window_s == 86400 else r, cand.quota_model)
               for r in cand.model.rules] + [(r, None) for r in cand.account.rules]
         if not rs:
             from .registry import Rule
             rs = [(Rule.parse(self.reg.defaults.get("unknown_limit",
-                  {"unit": "requests", "amount": 100, "per": "day", "mode": "rolling"})), cand.model.name)]
+                  {"unit": "requests", "amount": 100, "per": "day", "mode": "rolling"})), cand.quota_model)]
         return rs
 
     def _rows(self, account, model, since):
@@ -264,7 +265,7 @@ class Gate:
             return None
         with self._db() as c:
             o = c.execute("SELECT * FROM obs WHERE account=? AND model=?",
-                          (cand.account.name, cand.model.name)).fetchone()
+                          (cand.account.name, cand.quota_model)).fetchone()
         if not o:
             return None
         # headers describe one request window and one token window: the longest request

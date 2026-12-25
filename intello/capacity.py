@@ -114,10 +114,12 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
         if ac is not None:
             acct_cap[c.account.name] = min(acct_cap.get(c.account.name, ac), ac)
     # an account's models share its account-wide limits and its call slots: both cap the sum over its models
-    acct_sum, fastest = {}, {}
+    acct_sum, fastest, shared = {}, {}, {}
     for c in cands:
-        a = c.account.name
-        acct_sum[a] = acct_sum.get(a, 0) + cap[c.key]
+        a, q = c.account.name, (c.account.name, c.quota_model)
+        more = max(0, cap[c.key] - shared.get(q, 0))              # two names on one model's limits count once
+        shared[q] = shared.get(q, 0) + more
+        acct_sum[a] = acct_sum.get(a, 0) + more
         if cap[c.key]:
             fastest[a] = min(fastest.get(a, 10 ** 9), _p50(perf, c))
     slots = {c.account.name: c.account.idle_slots if mode == "idle" else c.account.max_concurrency for c in cands}

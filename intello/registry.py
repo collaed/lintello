@@ -81,6 +81,7 @@ class Model:
     kind: str = "llm"       # llm | http (an upstream API behind the same quota gate)
     json_mode: bool = False  # accepts response_format json_object (tested by hand; it can only return an object)
     probation: bool = False  # not matched to real tasks until a canary run has passed
+    quota_of: str | None = None  # the provider counts calls to this model on that model's limits
 
     @property
     def paid(self) -> bool:
@@ -98,6 +99,11 @@ class Candidate:
     @property
     def key(self) -> str:
         return f"{self.account.name}/{self.model.name}"
+
+    @property
+    def quota_model(self) -> str:
+        """The model whose limits a call is counted on."""
+        return self.model.quota_of or self.model.name
 
     def credits(self, tokens: float, out: float | None = None) -> float:
         """What a call costs in the provider's own unit; without a known split a tenth is taken as output. A model
@@ -286,7 +292,10 @@ def load(path: str = None) -> Registry:
                           int(m.get("max_output_tokens") or 4096), frozenset(feats), tuple(m["accounts"]),
                           tuple(Rule.parse(r) for r in m.get("limits", [])), {**raw["providers"][m["provider"]].get("request_defaults", {}), **m.get("request_defaults", {})},
                           float(m.get("cost_per_1k_input", 0)), float(m.get("cost_per_1k_output", 0)),
-                          json_mode=bool(m.get("json_mode", False)), probation=bool(m.get("probation", False)))
+                          json_mode=bool(m.get("json_mode", False)), probation=bool(m.get("probation", False)), quota_of=m.get("quota_of"))
+        other = raw["models"].get(m.get("quota_of") or n)
+        if not other or other["provider"] != m["provider"]:
+            raise ValueError(f"model {n}: quota_of {m['quota_of']!r} is not a model of the same provider")
     upstreams = {}
     for n, u in raw.get("upstreams", {}).items():
         acct = Account(f"up:{n}", "http", tuple(u.get("auth", {}).get("env", [])),

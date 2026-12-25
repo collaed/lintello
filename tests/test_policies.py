@@ -775,7 +775,8 @@ def test_a_text_cut_off_with_room_to_spare_is_asked_again_with_its_length():
     asked = []
 
     async def reply(c, messages, max_tokens):
-        asked.append((c.model.name, max_tokens, "at most 350 words" in messages[-1]["content"]))
+        asked.append((c.model.name, max_tokens, "at most 350 words" in messages[-1]["content"]
+                      and "Keep to the language" in messages[-1]["content"]))
         told = asked[-1][2]
         return llmcall.CallResult("A complete text." if told else "Everything again, and", 10, 300 if told else max_tokens, {}, not told)
     e = env3(caller=reply)

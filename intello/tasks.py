@@ -760,6 +760,12 @@ class TaskStore:
                 n += 1
         return n
 
+    def _may_pin(self, r, model: str) -> bool:
+        """A group follows a model with good results for its kind; an untested one only while no other is proven."""
+        good = lambda m: bool(self.perf) and (self.perf.fitness(m, r["kind"]) or 0) >= UNTESTED
+        return r["affinity"] == "require" or good(model) or not any(
+            good(c.model.name) and self.static_ok(r, c) for c in self.reg.candidates(self.env))
+
     def claim(self, task_id: str, cand) -> dict | None:
         now = self.clock()
         with self._db() as c:
@@ -769,9 +775,11 @@ class TaskStore:
                 return None
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             if r["grp"] and r["affinity"] in ("prefer", "require"):
-                self._set_pin(c, r["client_id"], r["grp"], cand.model.name)      # the first claim fixes the group's model
+                if not self._pin(r) and self._may_pin(r, cand.model.name):
+                    self._set_pin(c, r["client_id"], r["grp"], cand.model.name)      # the first claim fixes the group's model
+                pin = self._pin(r)
                 c.execute("UPDATE tasks SET affinity_met=? WHERE task_id=?",
-                          (int(self._pins[(r["client_id"], r["grp"])] == cand.model.name), task_id))
+                          (int(pin == cand.model.name) if pin else None, task_id))
                 r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             self._event(c, r, now)
             day = time.strftime("%Y-%m-%d", time.gmtime(now))
@@ -784,7 +792,7 @@ class TaskStore:
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             now = self.clock()
             pin = self._pin(r) if r["affinity"] == "prefer" else None
-            if pin not in (None, model):
+            if pin not in (None, model) and self._may_pin(r, model):
                 why = None                  # the pin never delivered, or is no longer good enough: follow the work
                 if self._below_quality(r, pin):
                     why = f"its mean score for {r['kind']} ({self.perf.quality(pin, r['kind'])['score']}) is below min_quality {r['min_quality']}"

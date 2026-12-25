@@ -1337,3 +1337,31 @@ def test_capacity_does_not_count_a_day_the_provider_says_is_used_up():
     e.gate.refused(small, llmcall.ProviderError("rate_limit", 429, "", reset - T0, daily_limit=20))     # others used the same key
     f = lambda within: capacity.forecast(e.store, e.gate, e.perf, within, 1500, T0)["by_model"]["small"]["calls"]
     assert f(86400) == 20 and f(reset - T0 - 60) == 0           # only what comes after the reset
+
+
+def test_an_untested_model_does_not_pin_a_group_while_a_proven_one_exists():
+    """An experiment may cost one chunk, not the whole book."""
+    e = env3()
+    cid = e.client["client_id"]
+    _, t = e.submit(key="a", kind="ocr", group="g", affinity="prefer", mode="interactive")
+    e.store.claim(t["task_id"], cand(e, "small"))
+    assert e.store._pins[(cid, "g")] == "small"                         # nothing is proven yet: the first model it is
+    for i in range(6):
+        e.perf.record("mid", 100, "ok", 1, 50, f"x{i}", "ocr")
+    _, t = e.submit(key="b", kind="ocr", group="h", affinity="prefer", mode="interactive")
+    e.store.claim(t["task_id"], cand(e, "small"))
+    e.store.complete(t["task_id"], {"text": "x"}, {}, "small")
+    v = view(e, t)
+    assert (cid, "h") not in e.store._pins and v["pinned_model"] is None and v["affinity_met"] is None
+    _, t = e.submit(key="c", kind="ocr", group="h", affinity="prefer", mode="interactive")
+    e.store.claim(t["task_id"], cand(e, "mid"))
+    assert e.store._pins[(cid, "h")] == "mid" and view(e, t)["affinity_met"] is True
+    e.store.pin_group(cid, "k", "big")                                   # a pin that never delivered moves to a proven model only
+    for key, m, pin in (("d", "small", "big"), ("e", "mid", "mid")):
+        _, t = e.submit(key=key, kind="ocr", group="k", affinity="prefer", affinity_wait_s=0, mode="interactive")
+        e.store.claim(t["task_id"], cand(e, m))
+        e.store.complete(t["task_id"], {"text": "x"}, {}, m)
+        assert e.store._pins[(cid, "k")] == pin
+    _, t = e.submit(key="f", kind="ocr", group="r", affinity="require", mode="interactive")
+    e.store.claim(t["task_id"], cand(e, "small"))
+    assert e.store._pins[(cid, "r")] == "small"                         # `require` promises one model from the first task on

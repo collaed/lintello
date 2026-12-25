@@ -767,7 +767,7 @@ def test_complete_true_gives_the_room_at_once_then_names_the_length_then_tries_a
     for _ in range(3):
         e.run(e.cycle())
         e.t[0] += 60
-    assert seen == [("small", 2500), ("small", 2500), ("mid", 2500)]
+    assert seen == [("small", 2500), ("small", 4096), ("mid", 2500)]      # 4096: the most the model can write
     assert view(e, t)["result"]["text"] == "A complete text." and "truncated" not in view(e, t)["usage"]
 
 
@@ -782,7 +782,7 @@ def test_a_text_cut_off_with_room_to_spare_is_asked_again_with_its_length():
     _, t = e.submit(mode="interactive", output={"format": "text", "max_tokens": 500, "complete": True})
     e.run(e.cycle())
     v = view(e, t)
-    assert asked == [("small", 2500, False), ("small", 2500, True)]
+    assert asked == [("small", 2500, False), ("small", 4096, True)]
     assert v["status"] == "done" and v["attempts"] == 1 and v["result"]["text"] == "A complete text."
 
 

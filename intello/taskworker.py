@@ -286,7 +286,8 @@ class Worker:
                                                     "output_tokens": res.output_tokens,
                                                     **({"truncated": True} if res.cut else {})}, cand.model.name)
                 again = room and res.cut and not blank and out["format"] == "text"         # it had the room: now it is told the length
-                more = REASONING_HEADROOM if res.cut and not blank and not learn and not again else 0       # asking again with the same cap would be cut again
+                fits = est_in + cap + REASONING_HEADROOM <= cand.max_call_tokens
+                more = REASONING_HEADROOM if res.cut and not blank and not learn and (fits or not again) else 0       # asking again with the same cap would be cut again
                 if learn:
                     self.headroom[cand.model.name] = REASONING_HEADROOM
                     if self.perf:

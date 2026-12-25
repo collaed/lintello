@@ -1064,8 +1064,10 @@ class TaskStore:
             if fit is None and mine == 0:
                 fit = 1.0                # untested beats never worked
             steps = max(0, TIERS[other.model.tier] - TIERS[cand.model.tier])
-            # a model that mostly fails this kind also waits a little for a good one that is only busy with another call
-            patient = (mine < UNTESTED <= (fit or 0) and r["mode"] != "interactive"
+            # a model that mostly fails this kind, or for a normal task is clearly weaker, also waits a little for a good
+            # one that is only busy with another call
+            patient = (UNTESTED <= (fit or 0) and (mine < UNTESTED and r["mode"] != "interactive"
+                                                   or r["mode"] == "normal" and fit - mine >= PIN_GAP)
                        and now - max(r["queued_at"], r["retry_at"]) < BUSY_GRACE_S)
             # an `other` that would itself step aside for a faster model (_outpaced) is not worth waiting for
             if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and (patient or self.slot_free(other))

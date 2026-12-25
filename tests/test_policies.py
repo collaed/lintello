@@ -1552,3 +1552,22 @@ def test_a_model_with_few_calls_left_does_not_pin_a_group_while_an_equal_has_ple
     _, t = e.submit(**{**group, "group": "book2"}, prompt="3")
     e.store.claim(t["task_id"], cand(e, "small"))
     assert e.store.row(t["task_id"])["affinity_met"] == 1
+
+
+def test_a_normal_task_also_waits_a_little_when_the_busy_model_is_clearly_better():
+    e = env3()
+    for i in range(10):
+        e.perf.record("small", 100, "ok" if i < 6 else "invalid_output", 1.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
+    e.store.slot_free = lambda c: c.model.name != "mid"
+    e.submit(kind="write", key="i", mode="idle", models=["small", "mid"])
+    assert e.store.next_for(cand(e, "small"))                              # idle work: any usable model, volume counts
+    e = env3()
+    for i in range(10):
+        e.perf.record("small", 100, "ok" if i < 6 else "invalid_output", 1.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
+    e.store.slot_free = lambda c: c.model.name != "mid"
+    e.submit(kind="write", key="n", mode="normal", models=["small", "mid"])
+    assert e.store.next_for(cand(e, "small")) is None
+    e.t[0] += 200
+    assert e.store.next_for(cand(e, "small"))

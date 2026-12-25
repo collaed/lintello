@@ -655,7 +655,7 @@ def test_reasons_say_what_is_left_and_which_limit_blocks():
     assert d.blocking == [{"unit": "requests", "per": "day", "limit": 100.0, "left": 8.0, "needed": 1.0, "kept_free": 20.0,
                            "refills": "evenly", "source": "header"}]
     e.t[0] += 20 * 864
-    assert "idle tasks wait until 60 are free" in e.gate.check(c, 100, "idle").reasons[0]
+    assert "idle tasks wait until 30 are free" in e.gate.check(c, 100, "idle").reasons[0]
 
 
 CLOSED = ['{"errors":[{"message":"AiError: Model Agreement: Prior to using this model, you must submit the prompt \'agree\'."}]}',
@@ -702,7 +702,7 @@ def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
     assert line() is None
 
 
-@pytest.mark.parametrize("mode,calls_back", [("interactive", 0), ("normal", 11), ("idle", 50)])
+@pytest.mark.parametrize("mode,calls_back", [("interactive", 0), ("normal", 11), ("idle", 20)])
 def test_the_promised_time_is_when_the_call_really_passes(mode, calls_back):
     e = env3()
     c = cand(e, "small")
@@ -1051,3 +1051,24 @@ def test_min_quality_needs_clear_evidence_not_one_weak_answer():
     assert not ok([1.0, 0.19, 0.893, 0.992, 0.308])               # gpt-oss-20b on the same job: clearly too uneven
     assert not ok([0.8] * 5)                                     # steady and below
     assert not ok([0.995, 0.556, 0.942, 0.947, 0.75] * 8)         # with more scores the margin shrinks
+
+
+def test_idle_leaves_room_for_the_demand_that_was_seen_not_a_fixed_share():
+    """60 % always kept free means more than half of a rolling allowance is lost when nobody else wants it."""
+    def idle_calls(demand):
+        r = copy.deepcopy(REG3)
+        r["models"]["small"]["limits"] = [{"unit": "requests", "amount": 100, "per": "day", "mode": "rolling"}]
+        e = Env(env=ENV3, reg=r)
+        c, n = cand(e, "small"), 0
+        for _ in range(demand):
+            e.gate.record(c, 10, "normal")
+        while e.gate.check(c, 10, "idle").allowed:
+            e.gate.record(c, 10, "idle")
+            n += 1
+        return n, e, c
+    assert idle_calls(0)[0] == 71                                  # 20 reserved + 10 spare stay free
+    assert idle_calls(20)[0] == 41                                 # 20 + 10 + half of the 20 that others used
+    n, e, c = idle_calls(50)
+    assert n == 0 and e.gate.check(c, 10, "normal").allowed        # never more than 60 kept: 50 are left, normal still runs
+    n, e, c = idle_calls(0)
+    assert "idle tasks wait until 30 are free" in e.gate.check(c, 10, "idle").reasons[0]

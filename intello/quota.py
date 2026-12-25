@@ -31,6 +31,7 @@ from .pacer import Pacer
 from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
+IDLE_SPARE = 0.1      # idle leaves this much more than the reserve and the demand seen
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
 
@@ -318,6 +319,16 @@ class Gate:
                     return ts + rule.window_s
         return st["next_refill"] or now + 60
 
+    def _idle_threshold(self, cand, rule, scope, now) -> float:
+        """The share idle work leaves free: the interactive reserve, a little spare, and half of what other modes used in one
+        window (measured over the last day at most). Never more than idle_pressure_threshold."""
+        span = min(rule.window_s, 86400)
+        with self._db() as c:
+            used = c.execute(f"SELECT {'COUNT(*)' if rule.unit == 'requests' else f'SUM({rule.unit})'} FROM usage "
+                             "WHERE account=? AND ts>? AND mode!='idle'" + (" AND model=?" if scope else ""),
+                             (cand.account.name, now - span, *([scope] if scope else []))).fetchone()[0] or 0
+        return round(min(self.threshold, self.reserve + IDLE_SPARE + 0.5 * used * (rule.window_s / span) / rule.amount), 6)
+
     # ---- decisions -----------------------------------------------------
     def check(self, cand, tokens: int = 0, mode: str = "idle", now=None) -> Decision:
         now = self.clock() if now is None else now
@@ -355,7 +366,7 @@ class Gate:
                 continue
             if st["remaining"] - need < floor:
                 # idle must also clear its own, higher threshold: do not promise the earlier time
-                keep = max(need + floor, self.threshold * rule.amount) if mode == "idle" and rule.mode == "rolling" else need + floor
+                keep = max(need + floor, self._idle_threshold(cand, rule, scope, now) * rule.amount) if mode == "idle" and rule.mode == "rolling" else need + floor
                 when = self._free_at(rule, st, rule.amount - keep, now)
                 waits.append(when) if when else None
                 reasons.append(f"{max(0, st['remaining']):.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left"
@@ -365,7 +376,7 @@ class Gate:
                 continue
             if mode == "idle":
                 frac = st["remaining"] / rule.amount
-                thr = self.threshold
+                thr = self._idle_threshold(cand, rule, scope, now)
                 if rule.mode == "fixed":
                     thr *= max(0.0, (st["next_reset"] - now) / rule.window_s)
                 if frac < thr:

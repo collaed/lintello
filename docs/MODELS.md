@@ -11,7 +11,7 @@ Free allotments differ in shape, so the quota gate models each limit as a rule a
 | Mode | Example | Behaviour | Idle capacity means |
 |---|---|---|---|
 | `fixed` | 1000 req/day, resets 00:00 America/Los_Angeles | Budget resets at a known wall-clock time | Budget left near the reset is lost. Pressure rises as `remaining / time-to-reset` rises, so idle work is spent late in the window and the interactive reserve is protected early. |
-| `rolling` | 100 req/day (one per 864 s) | Window slides; capacity refills continuously | Only a nearly full bucket wastes anything. Idle work runs when the bucket is above the pressure threshold. |
+| `rolling` | 100 req/day (one per 864 s) | Window slides; capacity refills continuously | Only a nearly full bucket wastes anything. Idle work runs when the bucket is above the pressure threshold: 30 %, plus half of the share other modes used over the last day, at most `idle_pressure_threshold` (60 %). |
 | `interval` | 1 request per 1000 s | Minimum spacing between calls | Every elapsed interval is lost if unused, so a ready slot is always idle capacity (still subject to the interactive reserve). |
 | tokens | 8000 tok/min | Same modes, counted in tokens | A task must fit the remaining tokens now, otherwise it waits for refill. |
 

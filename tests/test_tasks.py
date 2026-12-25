@@ -399,9 +399,9 @@ def test_fixed_window_idle_threshold_falls_towards_reset():
     e = Env(reg=reg)
     tiny = [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]
     e.t[0] = T0 - (T0 % 86400) + 8 * 3600 + 60     # 08:01 UTC = just after the PT reset
-    for _ in range(45):
+    for _ in range(75):
         e.gate.record(tiny, 1, "idle")
-    assert not e.gate.check(tiny, 1, "idle").allowed          # 55 % free is below the early-window floor
+    assert not e.gate.check(tiny, 1, "idle").allowed          # 25 % free is below the early-window floor
     e.t[0] += 23 * 3600 + 1500                                # minutes before the next reset
     assert e.gate.check(tiny, 1, "idle").allowed              # lost-anyway budget may be spent
 
@@ -550,7 +550,7 @@ def test_idle_task_is_promoted_in_last_tenth_of_its_life():
     tiny = [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]
     big = [c for c in e.reg.candidates(ENV) if c.model.name == "big"][0]
     for c in (tiny, big):
-        for _ in range(60):                    # 40 % free: below the 60 % idle threshold, above the 20 % reserve
+        for _ in range(75):                    # 25 % free: below the 30 % idle threshold, above the 20 % reserve
             e.gate.record(c, 1, "idle")
     _, t = e.submit(expires_at="2027-01-15T12:00:00Z")      # queued at T0 = 2027-01-15T08:00:00Z, 4 h life
     row = e.store.row(t["task_id"])

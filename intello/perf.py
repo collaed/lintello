@@ -172,8 +172,8 @@ class Perf:
                 "margin": round(statistics.stdev(sc) / len(sc) ** 0.5, 3)}
 
     def _standing(self, c, model: str, kind: str, since: float) -> float:
-        """How the judge's marks place this model among those marked for the kind: 1 = the best. Few marks count little,
-        and a model without any counts as average."""
+        """How the judge's marks place this model among those marked for the kind: 1 = the best. A model with fewer
+        than JUDGED_MIN marks counts as average."""
         hit = self._fit.get(("marks", kind))            # the same for every model of the kind
         if not hit or self.clock() - hit[0] >= 60:
             hit = self._fit["marks", kind] = (self.clock(), {r[0]: (r[1], r[2]) for r in c.execute(

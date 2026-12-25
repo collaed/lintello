@@ -70,7 +70,8 @@ class Custodian:
         self.reg.models[name] = Model(
             name, s["provider"], s["model"], s["tier"], s["context_window"], s["max_output_tokens"],
             frozenset(s["features"]) | {"text", "json"}, tuple(a for a in s["accounts"] if a in self.reg.accounts),
-            tuple(Rule.parse(r) for r in s["limits"]), {}, 0.0, 0.0, probation=True)
+            tuple(Rule.parse(r) for r in s["limits"]),
+            dict(self.reg.providers[s["provider"]].get("request_defaults", {})), 0.0, 0.0, probation=True)
 
     def _limits(self, provider: str, raw: dict) -> list:
         """The tightest limits of a curated model of this provider; account-wide limits apply on top anyway."""

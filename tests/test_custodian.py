@@ -155,3 +155,10 @@ def test_report_over_http():
     r = c.get("/api/v1/models/changes").json()
     assert r["added_by_custodian"]["nova"]["accounts"] == {"a1": "probation"} and r["last_run"] == T0
     json.dumps(r)
+
+
+def test_an_added_model_gets_its_providers_request_defaults():
+    e = make([rec("p1", "org/nova-70b")])
+    e.reg.providers["p1"]["request_defaults"] = {"reasoning": {"max_tokens": 1000}}
+    e.run(e.cust.run())
+    assert e.reg.models["nova-70b"].request_defaults == {"reasoning": {"max_tokens": 1000}}

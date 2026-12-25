@@ -966,3 +966,14 @@ def test_a_group_moves_on_when_its_model_falls_below_min_quality():
     second = run("b")
     assert second != first
     assert e.store.group_info(e.client["client_id"], "book")["pinned_model"] == second
+
+
+def test_a_paused_worker_starts_nothing_new_for_two_minutes():
+    e = env3()
+    _, t = e.submit(mode="interactive")
+    e.worker.pause()
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "queued"
+    e.t[0] += 121                                  # the restart never came: carry on
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "done"

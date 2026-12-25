@@ -111,6 +111,7 @@ class Worker:
         self._last_probe: dict[str, float] = {}
         store.slot_free = lambda c: self.busy.get(c.account.name, 0) < c.account.max_concurrency
         self._stop = False
+        self._paused_until = 0.0
         self._probing = False
 
     # ---- provider call -------------------------------------------------
@@ -347,6 +348,8 @@ class Worker:
         now = s.clock()
         s.expire_due()
         s.sweep_pinned(now)
+        if now < self._paused_until:
+            return
         queued = s._queued(now)
         recent = s._recent_runs(now)
         cands = sorted(self.reg.candidates(self.env), key=lambda c: (TIERS[c.model.tier], c.credits(1000)))  # small, then cheap models first
@@ -552,6 +555,10 @@ class Worker:
             except Exception:
                 log.warning("worker pass failed", exc_info=True)
             await asyncio.sleep(TICK_S)
+
+    def pause(self):
+        """Before a restart: start no new calls, so the running ones can finish. Ends by itself if no restart comes."""
+        self._paused_until = self.store.clock() + 120
 
     def stop(self):
         self._stop = True

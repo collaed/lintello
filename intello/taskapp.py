@@ -5,7 +5,9 @@
 Meant for running Intello as a small central LAN service. Trusts the LAN by default
 (see docs/TASKS.md). Data goes to /data, or to INTELLO_DATA_DIR.
 """
+import asyncio
 import os
+import signal
 
 from fastapi import FastAPI
 
@@ -27,6 +29,11 @@ gatebridge.install(_gate, _reg)
 _worker = taskworker.Worker(_store, _gate, _reg, perf=_perf)
 _worker.custodian = custodian.Custodian(_reg, _gate, _store.canary, os.path.join(os.path.dirname(_gate.db_path), "models.auto.json"))
 task_routes.install(app, _store, _gate, _worker, _reg, _perf)
+
+
+@app.on_event("startup")
+async def _pause_on_usr1():
+    asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, _worker.pause)     # sent before a deploy
 
 
 @app.get("/health")

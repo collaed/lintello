@@ -105,7 +105,7 @@ class Worker:
         self.custodian = None           # daily review of the providers' model lists (custodian.py)
         self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
-        self.headroom: dict[str, int] = {}      # model -> extra max_tokens, learned from empty answers
+        self.headroom: dict[str, int] = {}      # model -> extra max_tokens, learned from empty or starved answers
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
@@ -232,16 +232,19 @@ class Worker:
             for strict in (False, True):
                 t0 = time.monotonic()
                 extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
-                res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]),
-                                        min(out["max_tokens"] + self.headroom.get(cand.model.name, 0) + more,
-                                            max(out["max_tokens"], cand.model.max_output_tokens)), **extra)
+                cap = min(out["max_tokens"] + self.headroom.get(cand.model.name, 0) + more,
+                          max(out["max_tokens"], cand.model.max_output_tokens))
+                res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]), cap, **extra)
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers,
                                  out_tokens=res.output_tokens or None)
                 self.gate.succeeded(cand)
                 ok, parsed = parse_output(res.content, out)
                 blank = not strip_reasoning(res.content).strip()
-                if ok and res.cut and out.get("complete"):
+                # cut off with less than half the limit written: hidden reasoning took the rest
+                starved = blank or (res.cut and 0 < res.output_tokens < cap / 2)
+                learn = starved and cand.model.name not in self.headroom
+                if ok and res.cut and (out.get("complete") or (learn and not strict)):
                     ok, parsed = False, "answer cut off at max_tokens"
                 self._perf(cand, row, res.input_tokens or est_in, "empty" if blank else "truncated" if res.cut and
                            out["format"] == "text" else "ok" if ok else "invalid_output", lat, res.output_tokens)
@@ -249,8 +252,8 @@ class Worker:
                     return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
                                                     "output_tokens": res.output_tokens,
                                                     **({"truncated": True} if res.cut else {})}, cand.model.name)
-                more = REASONING_HEADROOM if res.cut and not blank else 0       # asking again with the same cap would be cut again
-                if blank and cand.model.name not in self.headroom:
+                more = REASONING_HEADROOM if res.cut and not blank and not learn else 0       # asking again with the same cap would be cut again
+                if learn:
                     self.headroom[cand.model.name] = REASONING_HEADROOM
                 elif out["format"] != "json" and (blank or not res.cut):
                     break

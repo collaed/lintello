@@ -844,3 +844,21 @@ def test_the_free_allowance_used_up_waits_until_midnight_utc():
     x = llmcall.classify(429, "You have used up your daily free allocation of 10,000 neurons.", {})
     assert x.kind == "rate_limit" and 0 < x.retry_after <= 86400
     assert llmcall.classify(403, "Model requires Workers Paid plan", {}).kind == "no_access"
+
+
+def test_a_text_cut_off_far_below_the_limit_was_hidden_reasoning_and_teaches_headroom():
+    """Gemini counts its reasoning inside max_tokens but reports only the visible text: 14 of 500, then cut."""
+    for complete in (True, False):
+        seen = []
+
+        async def reply(c, messages, max_tokens):
+            seen.append(max_tokens)
+            cut = max_tokens < 1200
+            return llmcall.CallResult("A text that" if cut else "A complete text.", 10, 14 if cut else 300, {}, cut)
+        e = env3(caller=reply)
+        for _ in range(2):
+            _, t = e.submit(key=None, mode="interactive", models=["small"], max_attempts=1,
+                            output={"format": "text", "max_tokens": 500, "complete": complete})
+            e.run(e.cycle())
+            assert view(e, t)["status"] == "done" and "truncated" not in view(e, t)["usage"]
+        assert seen == [500, 2500, 2500]                          # learned once, then used from the first call

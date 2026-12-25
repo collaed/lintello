@@ -1499,3 +1499,35 @@ def test_a_shared_slot_goes_to_the_higher_priority_task_of_any_model_on_the_acco
     assert [e.store.row(t["task_id"])["status"] for t in (idle, normal)] == ["queued", "done"]
     e.run(e.cycle())
     assert e.store.row(idle["task_id"])["status"] == "done"
+
+
+def test_a_model_does_not_pin_a_group_while_a_clearly_better_one_is_available():
+    e = env3()
+    for name, good in (("small", 6), ("mid", 9)):
+        for i in range(10):
+            e.perf.record(name, 100, "ok" if i < good else "invalid_output", 1.0, 5, f"{name}{i}", "write")
+    group = dict(kind="write", key=None, group="book", affinity="prefer")
+    e.store.slot_free = lambda c: c.model.name != "mid"                    # mid is busy for a moment
+    _, t = e.submit(**group)
+    e.store.claim(t["task_id"], cand(e, "small"))
+    assert e.store.row(t["task_id"])["affinity_met"] is None               # small (0.6) serves the task but not the whole book
+    _, t = e.submit(**group, prompt="2")
+    e.store.claim(t["task_id"], cand(e, "mid"))
+    assert e.store.row(t["task_id"])["affinity_met"] == 1
+    # the better model has no quota for hours: the group is not left without a model
+    e.gate.hold(cand(e, "mid"), e.t[0] + 7200, "429")
+    _, t = e.submit(**{**group, "group": "book2"}, prompt="3")
+    e.store.claim(t["task_id"], cand(e, "small"))
+    assert e.store.row(t["task_id"])["affinity_met"] == 1
+
+
+def test_a_task_waits_a_little_for_a_good_model_instead_of_one_that_mostly_fails():
+    e = env3()
+    for i in range(10):
+        e.perf.record("small", 100, "ok" if i < 3 else "invalid_output", 1.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
+    e.store.slot_free = lambda c: c.model.name != "mid"
+    e.submit(kind="write", key=None, mode="normal", models=["small", "mid"])
+    assert e.store.next_for(cand(e, "small")) is None
+    e.t[0] += 200
+    assert e.store.next_for(cand(e, "small"))                              # but not for long

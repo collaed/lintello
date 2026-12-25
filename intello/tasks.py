@@ -35,6 +35,8 @@ TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_t
                "cache", "replace", "upstream", "request"}
 WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
 UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
+PIN_GAP = 0.2            # a model does not become a group's model while one this much better is available
+BUSY_GRACE_S = 180.0     # how long a task leaves a model that mostly fails for a good one that is busy
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
 
@@ -766,10 +768,18 @@ class TaskStore:
         return n
 
     def _may_pin(self, r, model: str) -> bool:
-        """A group follows a model with good results for its kind; an untested one only while no other is proven."""
-        good = lambda m: bool(self.perf) and (self.perf.fitness(m, r["kind"]) or 0) >= UNTESTED
-        return r["affinity"] == "require" or good(model) or not any(
-            good(c.model.name) and self.static_ok(r, c) for c in self.reg.candidates(self.env))
+        """A group follows a model with good results for its kind of task: not an untested or clearly weaker one
+        while a proven model (fitness 0.5 or more) can take tasks within the hour."""
+        if r["affinity"] == "require" or not self.perf:
+            return True
+        now, mine = self.clock(), self._fitness(model, r) or 0
+        for c in self.reg.candidates(self.env):
+            fit = self._fitness(c.model.name, r) or 0
+            if fit >= UNTESTED and (mine < UNTESTED or fit - mine >= PIN_GAP) and self.static_ok(r, c):
+                d = self.gate.check(c, r["context_tokens"], self.gate_modes(r, c, now)[0], now)
+                if d.allowed or (d.wait_until and d.wait_until <= now + 3600):
+                    return False
+        return True
 
     def claim(self, task_id: str, cand) -> dict | None:
         now = self.clock()
@@ -1048,8 +1058,11 @@ class TaskStore:
             if fit is None and mine == 0:
                 fit = 1.0                # untested beats never worked
             steps = max(0, TIERS[other.model.tier] - TIERS[cand.model.tier])
+            # a model that mostly fails this kind also waits a little for a good one that is only busy with another call
+            patient = (mine < UNTESTED <= (fit or 0) and r["mode"] != "interactive"
+                       and now - max(r["queued_at"], r["retry_at"]) < BUSY_GRACE_S)
             # an `other` that would itself step aside for a faster model (_outpaced) is not worth waiting for
-            if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and self.slot_free(other)
+            if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and (patient or self.slot_free(other))
                     and self.static_ok(r, other) and not self._prefer_waits(r, other, now)
                     and self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now).allowed
                     and not self._outpaced(r, other, now)):

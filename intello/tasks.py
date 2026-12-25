@@ -33,6 +33,7 @@ TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_t
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
                "providers", "exclude_providers", "models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
                "cache", "replace", "upstream", "request", "judge"}
+JUDGED_ANSWER_S = 7 * 86400     # how long a marked answer can be read next to its mark (judge.py)
 WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
 UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
 PIN_GAP = 0.2            # a model does not become a group's model while one this much better is available
@@ -1262,6 +1263,8 @@ class TaskStore:
         now = self.clock()
         with self._db() as c:
             c.execute("UPDATE tasks SET result=NULL WHERE finished_at<? AND result IS NOT NULL", (now - RETENTION_S,))
+            c.execute("UPDATE tasks SET metadata=NULL WHERE client_id='cl_custodian' AND kind='judge' AND finished_at<? AND metadata IS NOT NULL",
+                      (now - JUDGED_ANSWER_S,))
             c.execute("DELETE FROM http_cache WHERE expires_at<?", (now,))
             c.execute("DELETE FROM events WHERE created_at<?", (now - RETENTION_S,))
             c.execute("DELETE FROM deliveries WHERE status!='pending' AND due_at<?", (now - RETENTION_S,))

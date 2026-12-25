@@ -67,6 +67,24 @@ def test_a_client_can_read_its_own_marks_one_by_one():
     assert c.get("/api/v1/models/judged", headers={"X-Intello-Client": "someone-else"}).json()["marks"] == []
 
 
+def test_a_marked_answer_can_be_read_for_a_week_even_after_the_ack():
+    e = make()
+    e.submit(judge={"sample": 1}, models=["small"], kind="write")
+    e.run(e.cycle())
+    e.run(e.cycle())
+    cid = e.client["client_id"]
+    m = e.worker.judge.marks(cid)[0]
+    e.store.ack(cid, [m["task_id"]])
+    assert e.store.get(cid, m["task_id"])["result"] is None
+    e.t[0] += 6 * 86400
+    e.store.purge()
+    assert e.worker.judge.marks(cid)[0]["answer"] == "An answer."
+    e.t[0] += 2 * 86400
+    e.store.purge()
+    left = e.worker.judge.marks(cid)[0]
+    assert left["answer"] is None and left["mark"] == 0.75
+
+
 def test_nothing_is_marked_without_the_wish_or_outside_the_sample():
     e = make(draw=0.5)
     e.submit(kind="write")

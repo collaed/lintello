@@ -48,7 +48,7 @@ class Judge:
         f = json.loads(row["filters"]) if row["filters"] else {}
         try:
             self.store.submit(self.store.ensure_client(CLIENT), {
-                "kind": KIND, "key": row["task_id"], "system": SYSTEM, "prompt": "Mark this answer.", "input": {"text": body},
+                "kind": KIND, "key": row["task_id"], "system": SYSTEM, "prompt": "Mark this answer.", "input": {"text": body}, "metadata": {"answer": answer},
                 "min_tier": "large", "models": judges, "providers": f.get("providers"),
                 "exclude_providers": f.get("exclude_providers"), "data": f.get("data"), "mode": "idle", "priority": 0,
                 "group": f"{row['client_id']}/{row['kind']}"[:128], "affinity": "prefer",       # one judge, one scale
@@ -58,11 +58,11 @@ class Judge:
             log.info("judge: not asked: %s", e.body)
 
     def marks(self, client_id: str, kind: str | None = None, model: str | None = None, limit: int = 100) -> list:
-        """The marks of a client's own answers, newest first, each with the judge's reason. The answer itself is at
-        GET /tasks/{id}; it is gone when the task was replaced or its result has expired, the mark is not."""
+        """The marks of a client's own answers, newest first, each with the judge's reason and, for a week (TaskStore.purge),
+        the answer, also when the client has acknowledged or replaced the task."""
         head = client_id + "/"
         with self.store._db() as c:
-            rows = c.execute("SELECT key, result, model_used, finished_at, grp FROM tasks WHERE client_id=? AND kind=? AND status='done' "
+            rows = c.execute("SELECT key, result, metadata, model_used, finished_at FROM tasks WHERE client_id=? AND kind=? AND status='done' "
                              "AND result IS NOT NULL AND substr(grp,1,?)=? ORDER BY finished_at DESC",
                              ("cl_" + CLIENT, KIND, len(head), head)).fetchall()
         out = []
@@ -73,7 +73,8 @@ class Judge:
                 continue
             out.append({"task_id": r["key"], "kind": run["kind"], "model": run["model"], "mark": run["judged"],
                         "flaws": got.get("flaws"), "answer_chars": run["chars"], "your_score": run["score"],
-                        "judged_by": r["model_used"], "at": iso(r["finished_at"])})
+                        "judged_by": r["model_used"], "at": iso(r["finished_at"]),
+                        "answer": (json.loads(r["metadata"] or "null") or {}).get("answer")})
             if len(out) >= limit:
                 break
         return out

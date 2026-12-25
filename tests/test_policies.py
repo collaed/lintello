@@ -1531,3 +1531,23 @@ def test_a_task_waits_a_little_for_a_good_model_instead_of_one_that_mostly_fails
     assert e.store.next_for(cand(e, "small")) is None
     e.t[0] += 200
     assert e.store.next_for(cand(e, "small"))                              # but not for long
+
+
+def test_a_model_with_few_calls_left_does_not_pin_a_group_while_an_equal_has_plenty():
+    reg = copy.deepcopy(REG3)
+    reg["models"]["small"]["limits"] = [{"unit": "requests", "amount": 10, "per": "day", "mode": "rolling"}]
+    e = Env(env=ENV3, reg=reg)
+    for name, good in (("small", 10), ("mid", 9)):
+        for i in range(10):
+            e.perf.record(name, 100, "ok" if i < good else "invalid_output", 1.0, 5, f"{name}{i}", "write")
+    group = dict(kind="write", key=None, group="book", affinity="prefer")
+    _, t = e.submit(**group)
+    e.store.claim(t["task_id"], cand(e, "small"))
+    assert e.store.row(t["task_id"])["affinity_met"] is None
+    _, t = e.submit(**group, prompt="2")
+    e.store.claim(t["task_id"], cand(e, "mid"))
+    assert e.store.row(t["task_id"])["affinity_met"] == 1
+    e.gate.hold(cand(e, "mid"), e.t[0] + 7200, "429")                      # no other model has room: better this one than none
+    _, t = e.submit(**{**group, "group": "book2"}, prompt="3")
+    e.store.claim(t["task_id"], cand(e, "small"))
+    assert e.store.row(t["task_id"])["affinity_met"] == 1

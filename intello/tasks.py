@@ -15,7 +15,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import canary, netsafe
+from . import canary, capacity, netsafe
 from .quota import UNUSABLE
 from .registry import TIERS
 
@@ -36,6 +36,7 @@ TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_t
 WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
 UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
 PIN_GAP = 0.2            # a model does not become a group's model while one this much better is available
+PIN_CALLS = 20           # calls a model should have left in the next hour to take on a whole group
 BUSY_GRACE_S = 180.0     # how long a task leaves a model that mostly fails for a good one that is busy
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
@@ -768,14 +769,19 @@ class TaskStore:
         return n
 
     def _may_pin(self, r, model: str) -> bool:
-        """A group follows a model with good results for its kind of task: not an untested or clearly weaker one
-        while a proven model (fitness 0.5 or more) can take tasks within the hour."""
+        """A group follows a model with good results for its kind of task: not an untested or clearly weaker one, nor one
+        with fewer than PIN_CALLS calls left this hour, while a proven model (fitness 0.5 or more) can do better."""
         if r["affinity"] == "require" or not self.perf:
             return True
         now, mine = self.clock(), self._fitness(model, r) or 0
-        for c in self.reg.candidates(self.env):
+        room = lambda c: min(x for x in capacity.candidate_calls(self.gate, self.perf, c, 3600, r["context_tokens"], now,
+                                                                 mode=r["mode"])[:2] if x is not None)
+        cands = self.reg.candidates(self.env)
+        tight = sum(room(c) for c in cands if c.model.name == model) < PIN_CALLS
+        for c in cands:
             fit = self._fitness(c.model.name, r) or 0
-            if fit >= UNTESTED and (mine < UNTESTED or fit - mine >= PIN_GAP) and self.static_ok(r, c):
+            if (fit >= UNTESTED and c.model.name != model and self.static_ok(r, c) and (
+                    mine < UNTESTED or fit - mine >= PIN_GAP or (tight and mine - fit < PIN_GAP and room(c) >= PIN_CALLS))):
                 d = self.gate.check(c, r["context_tokens"], self.gate_modes(r, c, now)[0], now)
                 if d.allowed or (d.wait_until and d.wait_until <= now + 3600):
                     return False

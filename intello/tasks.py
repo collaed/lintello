@@ -34,6 +34,7 @@ TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_t
                "providers", "exclude_providers", "models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
                "cache", "replace", "upstream", "request"}
 WAITING_AFTER_S = 1800   # a task queued this long says why in its own view ("waiting")
+UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
 
@@ -52,6 +53,11 @@ def parse_ts(v):
 
 def estimate_tokens(text: str) -> int:
     return max(1, len(text) // 3)  # conservative: ~3 chars per token
+
+
+def explores(task_id: str) -> bool:
+    """One task in five (fixed by its id) may try a model that is not proven for its kind although a proven one is free."""
+    return int(task_id[-4:], 16) % 5 == 0
 
 
 class TaskError(Exception):
@@ -969,7 +975,9 @@ class TaskStore:
             return False
         mine = self.perf.fitness(cand.model.name, r["kind"])
         if mine is None:
-            return False                 # no evidence yet: it keeps its chance
+            if explores(r["task_id"]):
+                return False             # no evidence yet: some tasks try it, or it could never prove itself
+            mine = UNTESTED
         for other in self.reg.candidates(self.env):
             if other.model.kind != "llm" or other.model.name == cand.model.name:
                 continue

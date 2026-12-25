@@ -423,10 +423,12 @@ def test_quality_is_blended_with_cost_and_never_blocks():
     assert used(e) == "small"                                    # the better one has no slot: this one runs
 
 
-def test_unscored_models_keep_their_chance_and_do_not_displace_scored_ones():
-    e = env3()
-    seed(e, "mid", score=0.95)
-    assert used(e) == "small"                                    # small has no runs at all
+def test_unscored_models_keep_their_chance_and_do_not_displace_scored_ones(monkeypatch):
+    for exploring, model in ((True, "small"), (False, "mid")):   # small has no runs at all
+        monkeypatch.setattr(tasks, "explores", lambda _: exploring)
+        e = env3()
+        seed(e, "mid", score=0.95)
+        assert used(e) == model
     e = env3()
     seed(e, "small", score=0.7)
     seed(e, "mid")                                               # runs, but no scores: counted at the kind's average
@@ -1072,3 +1074,20 @@ def test_idle_leaves_room_for_the_demand_that_was_seen_not_a_fixed_share():
     assert n == 0 and e.gate.check(c, 10, "normal").allowed        # never more than 60 kept: 50 are left, normal still runs
     n, e, c = idle_calls(0)
     assert "idle tasks wait until 30 are free" in e.gate.check(c, 10, "idle").reasons[0]
+
+
+def test_untested_models_are_tried_by_one_task_in_five_when_a_proven_one_is_free():
+    e = env3()
+    for i in range(10):
+        e.perf.record("mid", 100, "ok", 1.0, 5, f"m{i}", "write")
+    got = {}
+    for i in range(60):
+        _, t = e.submit(kind="write", mode="interactive", key=None, prompt=f"text {i}")
+        got[t["task_id"]] = "small" if e.store.next_for(cand(e, "small")) else "mid"      # small: never tried on this kind
+        e.store.cancel(e.client["client_id"], t["task_id"])
+    share = sum(m == "small" for m in got.values()) / len(got)
+    assert 0.03 < share < 0.45
+    assert all((m == "small") == tasks.explores(i) for i, m in got.items())
+    e.gate.hold(cand(e, "mid"), e.t[0] + 3600, "429")
+    _, t = e.submit(kind="write", mode="interactive", key=None)
+    assert e.store.next_for(cand(e, "small"))                       # the proven one is not free: anyone may

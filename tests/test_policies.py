@@ -1325,3 +1325,15 @@ def test_a_stated_daily_limit_replaces_the_declared_one_and_is_no_pacing_failure
     assert rule(quota.Gate(e.reg, e.gate.db_path, e.gate.clock, ENV3)).amount == 20       # kept over a restart
     e.t[0] += 8 * 86400
     assert rule(e.gate).amount == 100                                                       # asked again after a week
+
+
+def test_capacity_does_not_count_a_day_the_provider_says_is_used_up():
+    from intello import capacity
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["limits"] = [{"unit": "requests", "amount": 100, "per": "day", "mode": "fixed", "reset": {"at": "00:00", "tz": "UTC"}}]
+    e = Env(env=ENV3, reg=r)
+    small = cand(e, "small")
+    reset = e.gate.snapshot()[0]["rules"][0]["next_reset"]
+    e.gate.refused(small, llmcall.ProviderError("rate_limit", 429, "", reset - T0, daily_limit=20))     # others used the same key
+    f = lambda within: capacity.forecast(e.store, e.gate, e.perf, within, 1500, T0)["by_model"]["small"]["calls"]
+    assert f(86400) == 20 and f(reset - T0 - 60) == 0           # only what comes after the reset

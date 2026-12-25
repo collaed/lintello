@@ -56,10 +56,14 @@ def _credit_calls(gate, cand, within, tpc, now, mode="interactive"):
 def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None, mode="interactive"):
     """(model-level calls, account-level cap or None, what limits it)."""
     model_calls, acct_calls, why = None, None, None
+    held, reason = gate.held_until(cand, now), gate.held_reason(cand, now)
     for rule, scope in gate._rules(cand):
         if rule.unit == "credits":            # a price per model: see _credit_calls
             continue
-        n = _rule_calls(rule, gate._state(cand, rule, scope, now), within, tpc, now, _kept(gate, cand, rule, scope, mode, now))
+        st = gate._state(cand, rule, scope, now)
+        if held and rule.mode == "fixed" and st["next_reset"] <= held + 60:      # refused until the reset: nothing is left, whatever we counted
+            st = {**st, "remaining": 0}
+        n = _rule_calls(rule, st, within, tpc, now, _kept(gate, cand, rule, scope, mode, now))
         label = f"{rule.unit}/{rule.mode}"
         if scope is None:
             if acct_calls is None or n < acct_calls:
@@ -68,7 +72,6 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None, mode="inte
             model_calls, why = n, label
     if model_calls is None:
         model_calls = float("inf")
-    held, reason = gate.held_until(cand, now), gate.held_reason(cand, now)
     # a rejected key or a retired model is retried when its hold lapses and parked again, so it counts for nothing
     if held and (held >= now + within or reason in UNUSABLE):
         return 0.0, acct_calls, f"held ({reason})"

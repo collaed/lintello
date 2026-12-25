@@ -375,7 +375,7 @@
    "limits": [
     {
      "unit": "requests",
-     "amount": 1000,
+     "amount": 500,
      "mode": "fixed",
      "per": "day",
      "reset": {

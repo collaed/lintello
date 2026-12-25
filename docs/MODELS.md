@@ -57,7 +57,7 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | gpt-oss-120b@groq | `openai/gpt-oss-120b` | large | 131k | 65k | json, reasoning, text, tools | groq | 100 req/day rolling; 8000 tok/minute rolling |
 | gpt-oss-20b@groq | `openai/gpt-oss-20b` | medium | 131k | 65k | json, reasoning, text, tools | groq | 100 req/day rolling; 8000 tok/minute rolling |
 | qwen3.8-27b@groq | `qwen/qwen3.8-27b` | medium | 131k | 16k | json, reasoning, text, tools, vision | groq | 100 req/day rolling; 8000 tok/minute rolling |
-| gemini-3.1-flash-lite | `gemini-3.1-flash-lite` | lite | 1.0M | 65k | json, text, tools, vision | google-1, google-2 | 1000 req/day fixed (reset 00:00 America/Los_Angeles); 15 req/minute rolling; 250000 tok/minute rolling |
+| gemini-3.1-flash-lite | `gemini-3.1-flash-lite` | lite | 1.0M | 65k | json, text, tools, vision | google-1, google-2 | 500 req/day fixed (reset 00:00 America/Los_Angeles); 15 req/minute rolling; 250000 tok/minute rolling |
 | gemini-3.5-flash | `gemini-3.5-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 20 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute rolling; 250000 tok/minute rolling |
 | gemini-2.5-flash | `gemini-2.5-flash` | medium | 1.0M | 65k | json, reasoning, text, tools, vision | google-1, google-2 | 500 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute rolling; 250000 tok/minute rolling |
 | gemini-3.5-flash-lite | `gemini-3.5-flash-lite` | lite | 1.0M | 65k | json, text, tools, vision | google-1, google-2 | on probation; assumed 500 req/day fixed (reset 00:00 America/Los_Angeles); 10 req/minute; 250000 tok/minute |

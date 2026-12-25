@@ -1374,6 +1374,26 @@ def test_a_stated_daily_limit_replaces_the_declared_one_and_is_no_pacing_failure
     assert rule(e.gate).amount == 100                                                       # asked again after a week
 
 
+def test_a_limit_shared_by_all_models_of_an_account_holds_the_account_until_the_reset():
+    """Seen live: 23 refusals in ten minutes, one model after the other, for the same OpenRouter limit."""
+    import time
+    body = ('{"error":{"message":"Rate limit exceeded: free-models-per-day-high-balance. ","code":429,"metadata":{"headers":'
+            '{"X-RateLimit-Limit":"1000","X-RateLimit-Remaining":"0","X-RateLimit-Reset":"%d"}}}}' % ((time.time() + 7200) * 1000))
+    x = llmcall.classify(429, body, {})
+    assert x.kind == "rate_limit" and x.account and x.retry_after == pytest.approx(7200, abs=5)
+    y = llmcall.classify(429, '{"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"m is temporarily rate-limited upstream"}}}', {})
+    assert not y.account and y.retry_after is None                                          # that one is about the model
+    reg = copy.deepcopy(REG3)
+    reg["models"]["mid"]["accounts"] = reg["models"]["small"]["accounts"]
+    reg["models"]["mid"]["provider"] = reg["models"]["small"]["provider"]
+    e = Env(env=ENV3, reg=reg)
+    small, mid, big = cand(e, "small"), cand(e, "mid"), cand(e, "big")
+    e.gate.refused(small, x)
+    assert e.gate.held_until(mid) == e.gate.held_until(small) == pytest.approx(T0 + 7200, abs=5)
+    assert e.gate.held_until(big) is None
+    assert e.gate.pacer.state(small.key, e.t[0])["state"] == "normal"
+
+
 def test_capacity_does_not_count_a_day_the_provider_says_is_used_up():
     from intello import capacity
     r = copy.deepcopy(REG3)

@@ -179,6 +179,9 @@ class Gate:
         the cause. Anything else is a matter of pace."""
         now = self.clock() if now is None else now
         log.info("refused: %s retry_after=%s %s", cand.key, e.retry_after, e.message[:300])
+        if e.account:
+            self.hold(cand, now + e.retry_after, "429", "account")
+            return
         if e.daily_limit:
             self._stated[(cand.account.name, cand.quota_model)] = (e.daily_limit, now)
             with self._db() as c:

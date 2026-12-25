@@ -26,16 +26,19 @@ class CallResult:
 class ProviderError(Exception):
     """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | no_access (403 for this model only) | server | client | network"""
 
-    def __init__(self, kind, status=0, message="", retry_after=None, headers=None, daily_limit=None):
+    def __init__(self, kind, status=0, message="", retry_after=None, headers=None, daily_limit=None, account=False):
         super().__init__(f"{kind} ({status}): {message}")
         self.kind, self.status, self.message = kind, status, message
         self.retry_after, self.headers = retry_after, headers or {}
         self.daily_limit = daily_limit      # requests per day, when a 429 says that this is the limit that was reached
+        self.account = account              # a 429 for all models of the account together
 
 
 _OVERFLOW = ("context length", "context_length", "maximum context", "too long", "too many tokens",
              "reduce the length", "exceeds the context", "token limit")
 
+
+_SHARED = re.compile(r'Rate limit exceeded: free-models-per-.*?"X-RateLimit-Reset":\s*"?(\d{13})\b', re.S)
 
 # a licence to accept, a gated or restricted model
 _MODEL_403 = re.compile(r"model agreement|model requires|(this|the) model|access (to )?(the )?(model|@)|gated")
@@ -76,6 +79,9 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("no_quota", status, msg, None, h)
     if status == 429 and "daily free allocation" in low:      # Cloudflare 3036, no header: free again at 00:00 UTC
         ra = 86400 - time.time() % 86400
+    shared = _SHARED.search(body) if status == 429 else None   # OpenRouter: one limit for all free models, reset in ms
+    if shared:
+        return ProviderError("rate_limit", status, msg, max(int(shared.group(1)) / 1000 - time.time(), 1.0), h, account=True)
     if status == 429:
         delay, daily = _DELAY.search(body), _DAILY.search(body)
         if ra is None and delay:

@@ -1124,6 +1124,10 @@ class TaskStore:
                         "candidates_removed_for_queued_tasks counts (task, candidate) pairs of at most 500 queued tasks removed by filters, "
                         "exclusions, affinity or min_quality, so an operator can see a policy starving capacity"}
 
+    def runs(self, task_id: str) -> list:
+        """What each call for this task got: at, model, outcome, tokens, seconds."""
+        return [{"at": iso(x.pop("ts")), **x} for x in (self.perf.task_runs(task_id) if self.perf else [])]
+
     def explain(self, client_id: str, task_id: str) -> dict:
         now = self.clock()
         with self._db() as c:
@@ -1132,7 +1136,7 @@ class TaskStore:
             raise TaskError(404, "not_found", "no such task")
         if r["status"] != "queued":
             return {"task_id": task_id, "status": r["status"], "summary": f"task is {r['status']}", "candidates": [],
-                    "removed": []}
+                    "removed": [], "runs": self.runs(task_id)}
         soonest, rows, removed = None, [], []
         for cand in self.reg.candidates(self.env):
             why = self.removed_reason(r, cand)
@@ -1152,7 +1156,7 @@ class TaskStore:
             if d.wait_until and (soonest is None or d.wait_until < soonest):
                 soonest = d.wait_until
         starts = [now if x["can_run_now"] else parse_ts(x["retry_at"]) for x in rows if x["can_run_now"] or x["retry_at"]]
-        out = {"task_id": task_id, "status": "queued", "candidates": rows, "removed": removed,
+        out = {"task_id": task_id, "status": "queued", "candidates": rows, "removed": removed, "runs": self.runs(task_id),
                "earliest_start": iso(max(min(starts), r["not_before"] or 0, r["retry_at"] or 0)) if starts else None}
         with self._db() as c:
             capped = r["mode"] == "idle" and "upstream:" not in r["needs"] and self._idle_left(c, now).get(client_id) == 0

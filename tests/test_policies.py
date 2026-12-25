@@ -1258,3 +1258,29 @@ def test_a_provider_can_set_request_defaults_for_all_its_models():
     e = Env(env=ENV3, reg=r)
     assert cand(e, "small").model.request_defaults == {"reasoning": {"max_tokens": 1000}, "a": 2}
     assert cand(e, "mid").model.request_defaults == {}
+
+
+def test_explain_lists_what_every_call_for_a_task_got():
+    async def caller(c, messages, max_tokens):
+        return llmcall.CallResult("" if c.model.name == "small" else "fine", 10, max_tokens if c.model.name == "small" else 5, {})
+    e = env3(caller=caller)
+    _, t = e.submit(mode="interactive", output={"format": "text", "max_tokens": 50})
+    e.run(e.cycle())
+    e.run(e.cycle())
+    x = e.store.explain(e.client["client_id"], t["task_id"])
+    assert x["status"] == "done" and [(r["model"], r["outcome"]) for r in x["runs"]][0] == ("small", "empty")
+    assert x["runs"][-1]["outcome"] == "ok" and x["runs"][-1]["model"] != "small" and x["runs"][0]["at"]
+
+
+def test_a_long_poll_ends_at_once_when_a_restart_is_near():
+    import time
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    e = env3()
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf)
+    e.worker.pause()
+    t = time.time()
+    r = TestClient(app).get("/api/v1/tasks/events?wait=30", headers={"X-Intello-Client": "a"})
+    assert r.status_code == 200 and r.json()["events"] == [] and time.time() - t < 3

@@ -76,6 +76,12 @@ class Perf:
             return {r["model"]: r["tokens"] for r in c.execute("SELECT * FROM headroom WHERE ts>?",
                                                                (self.clock() - HEADROOM_DAYS * 86400,))}
 
+    def task_runs(self, task_id: str) -> list:
+        """Every call made for one task, oldest first."""
+        with self._db() as c:
+            return [dict(r) for r in c.execute("""SELECT ts, model, outcome, input_tokens, output_tokens, latency_s, score
+                FROM runs WHERE task_id=? ORDER BY id""", (task_id,))]
+
     def feedback(self, task_id: str, score: float) -> int:
         with self._db() as c:
             # the answer came from the last good run; earlier ones (maybe another model's) did not earn the score

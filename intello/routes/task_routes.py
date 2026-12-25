@@ -94,6 +94,9 @@ async def events(request: Request, since: str = "0", wait: float = 0, limit: int
         out = _store().events_since(c["client_id"], cursor, limit)
         if out["events"] or _store().clock() >= deadline:
             return out
+        if state["worker"].paused():               # a restart is near: end the poll properly instead of being cut off
+            await asyncio.sleep(0.5)
+            return out
         await asyncio.sleep(0.5)
 
 
@@ -148,6 +151,8 @@ async def get_task(task_id: str, request: Request):
     t = _store().get(c["client_id"], task_id)
     if not t:
         raise TaskError(404, "not_found", "no such task")
+    if t["status"] == "failed":
+        return {**t, "runs": _store().runs(task_id)}
     why = _store().waiting(c["client_id"], t)
     return {**t, "waiting": why} if why else t
 

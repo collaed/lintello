@@ -364,7 +364,7 @@ class Worker:
         now = s.clock()
         s.expire_due()
         s.sweep_pinned(now)
-        if now < self._paused_until:
+        if self.paused():
             return
         queued = s._queued(now)
         recent = s._recent_runs(now)
@@ -571,6 +571,9 @@ class Worker:
             except Exception:
                 log.warning("worker pass failed", exc_info=True)
             await asyncio.sleep(TICK_S)
+
+    def paused(self) -> bool:
+        return self.store.clock() < self._paused_until
 
     def pause(self):
         """Before a restart: start no new calls, so the running ones can finish. Ends by itself if no restart comes."""

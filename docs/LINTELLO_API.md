@@ -74,7 +74,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
 | `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |
-| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for a minute also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`). `earliest_start` is the soonest moment a model could take it; other tasks may still go first |
+| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for a minute also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`). `earliest_start` is the soonest moment a model could take it; other tasks may still go first. `runs` lists every call made for the task, in any status: `model`, `outcome` (`ok`, `truncated`, `empty`, `invalid_output`, `timeout`, `server`, `overflow`), tokens, seconds and score. A failed task has `runs` in its own view too |
 | `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling; per kind: quality, p50/p95 latency, answer size |

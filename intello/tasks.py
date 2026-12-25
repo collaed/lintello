@@ -29,6 +29,10 @@ BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
 PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
+TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
+               "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
+               "providers", "exclude_providers", "models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
+               "cache", "replace", "upstream", "request"}
 WAITING_AFTER_S = 1800   # a task queued this long says why in its own view ("waiting")
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
@@ -506,7 +510,8 @@ class TaskStore:
                              {"input_tokens": 0, "output_tokens": 0, "cached": True, "cached_at": iso(hit["stored_at"])},
                              hit["model"] or f"up:{body['upstream']}")
                 row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
-            return 202, self._view(row)
+            unknown = sorted(set(body) - TASK_FIELDS)
+            return 202, {**self._view(row), **({"ignored_fields": unknown} if unknown else {})}
 
     @staticmethod
     def _cache_key(spec_text: str) -> str:
@@ -557,7 +562,7 @@ class TaskStore:
         eff["not_before"], eff["expires_at"] = iso(eff["not_before"]), iso(eff["expires_at"])
         eff.update(group=t["group"], affinity=t["affinity"], min_quality=t["min_quality"], filters=t["filters"],
                    temperature=t["temperature"], has_system=bool(t["system"]))
-        return {"valid": True, "normalised": dict(eff, output=t["output"], callback=t["callback"]),
+        return {"valid": True, "ignored_fields": sorted(set(body) - TASK_FIELDS), "normalised": dict(eff, output=t["output"], callback=t["callback"]),
                 "capable_models": sorted({c.model.name for c in capable}), "candidates": rows,
                 "removed_by_filters": self._removed_list(every, t["filters"]),
                 "summary": (f"{len(free)} candidate(s) have a free slot now" if free else
@@ -656,6 +661,9 @@ class TaskStore:
 
     def patch(self, client_id: str, task_id: str, body: dict) -> dict:
         sets, a = [], []
+        extra = sorted(set(body) - {"priority", "mode", "not_before", "expires_at"})
+        if extra:
+            raise TaskError(422, "invalid_task", f"cannot change {', '.join(extra)}; only priority, mode, not_before, expires_at")
         try:
             if "priority" in body:
                 p = int(body["priority"])

@@ -120,6 +120,8 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `cache` | `true` or `"keep"`: reuse your own earlier answer to the same request (section 5c); default off for model tasks |
 | `min_quality` | 0–1; skips models whose recorded score for this `kind` is lower, once they have 5 scored runs (section 5b) |
 
+A field Lintello does not know (a typo, or a newer field) does not fail the task: the submit answer and `/tasks/validate` list it under `ignored_fields`. `PATCH` refuses fields it cannot change.
+
 Resubmitting after an ack: an acked task keeps its `key`, so a client that wants the result again sends the same payload with `replace: true` (a `200` returns the stored result only if it is still within retention).
 
 `json` is available on every text model because Lintello enforces it itself (validate, retry once), not because every provider has a JSON mode.

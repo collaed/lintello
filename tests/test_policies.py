@@ -723,3 +723,14 @@ def test_a_waiting_idle_task_can_be_moved_to_normal():
     assert e.store.patch(cid, t["task_id"], {"mode": "normal"})["mode"] == "normal"
     with pytest.raises(tasks.TaskError):
         e.store.patch(cid, t["task_id"], {"mode": "fast"})
+
+
+def test_unknown_fields_are_reported_instead_of_dropped_silently():
+    e = env3()
+    _, t = e.submit(min_teir="large", key="k")
+    assert t["ignored_fields"] == ["min_teir"]
+    assert "ignored_fields" not in e.submit(key="k2")[1]
+    assert e.store.validate(e.client, {**BODY, "colour": 1})["ignored_fields"] == ["colour"]
+    with pytest.raises(tasks.TaskError) as x:
+        e.store.patch(e.client["client_id"], t["task_id"], {"priority": 5, "min_tier": "large"})
+    assert "min_tier" in x.value.body["error"]["message"]

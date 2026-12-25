@@ -264,7 +264,7 @@ def test_min_quality_uses_the_ledger_but_admits_models_without_evidence():
     for i in range(6):                                            # 'small' scores poorly for kind 'structure'
         e.perf.record("small", 100, "ok", 1.0, 10, task_id=f"x{i}", kind="structure")
         e.perf.feedback(f"x{i}", 0.2)
-    assert e.perf.quality("small", "structure") == {"score": 0.2, "samples": 6}
+    assert e.perf.quality("small", "structure") == {"score": 0.2, "samples": 6, "margin": 0.0}
     assert e.perf.quality("mid", "structure") is None
     _, t = e.submit(kind="structure", min_quality=0.5, mode="interactive")
     e.run(e.cycle())
@@ -1033,3 +1033,21 @@ def test_a_model_that_never_gave_a_usable_answer_lets_untested_models_go_first()
     e.perf.record("small", 100, "ok", 1.0, 5, "s9", "another-kind")
     e.t[0] += 61
     assert e.perf.fitness("small", "write") is None                                      # it can work: judged per kind again
+
+
+def test_min_quality_needs_clear_evidence_not_one_weak_answer():
+    """Live: 0.995 0.556 0.942 0.947 0.989 averages 0.886; at 0.9 the best model for the job was dropped over one chunk."""
+    def score(e, model, scores):
+        for i, s in enumerate(scores):
+            e.perf.record(model, 100, "ok", 1.0, 5, f"{model}{i}", "write")
+            e.perf.feedback(f"{model}{i}", s)
+
+    def ok(scores):
+        e = env3()
+        score(e, "small", scores)
+        _, t = e.submit(kind="write", min_quality=0.9)
+        return e.store.static_ok(e.store.row(t["task_id"]), cand(e, "small"))
+    assert ok([0.995, 0.556, 0.942, 0.947, 0.989])
+    assert not ok([1.0, 0.19, 0.893, 0.992, 0.308])               # gpt-oss-20b on the same job: clearly too uneven
+    assert not ok([0.8] * 5)                                     # steady and below
+    assert not ok([0.995, 0.556, 0.942, 0.947, 0.75] * 8)         # with more scores the margin shrinks

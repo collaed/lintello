@@ -858,7 +858,7 @@ class TaskStore:
 
     def _below_quality(self, r, model: str) -> bool:
         q = self.perf.quality(model, r["kind"]) if r["min_quality"] is not None and self.perf else None
-        return bool(q) and q["score"] < r["min_quality"]
+        return bool(q) and q["score"] + q["margin"] < r["min_quality"]          # clearly below, not by one weak answer
 
     def _beyond_ceiling(self, r, cand, out) -> bool:
         """Learned ceiling (perf.py) rules the model out, but only while another capable model remains;

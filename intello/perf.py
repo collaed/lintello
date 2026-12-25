@@ -13,6 +13,7 @@ Only the last WINDOW_DAYS count, so a model that improves gets another chance.
 """
 import os
 import sqlite3
+import statistics
 import time
 from contextlib import contextmanager
 
@@ -135,7 +136,9 @@ class Perf:
         sc = [r["score"] for r in self._rows(model) if r["kind"] == kind and r["score"] is not None]
         if len(sc) < min_samples:
             return None
-        return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc)}
+        # margin: the standard error, how far the mean of so few scores may be off by chance
+        return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc),
+                "margin": round(statistics.stdev(sc) / len(sc) ** 0.5, 3)}
 
     def fitness(self, model: str, kind: str, min_samples: int = 5) -> float | None:
         """One number for the choice of model: share of usable answers x mean client score for this task kind, or None

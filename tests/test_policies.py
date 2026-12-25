@@ -949,3 +949,20 @@ def test_a_prefer_group_follows_the_model_that_does_the_work():
     assert run("c")[1] != first                                         # served elsewhere once...
     e.t[0] += 5001
     assert run("d")[1] == first                                         # ...a pin that has delivered stays
+
+
+def test_a_group_moves_on_when_its_model_falls_below_min_quality():
+    e = env3()
+    kw = dict(kind="write", group="book", affinity="prefer", mode="interactive", min_quality=0.9)
+
+    def run(key):
+        _, t = e.submit(key=key, **kw)
+        e.run(e.cycle())
+        return view(e, t)["model_used"]
+    first = run("a")
+    for i in range(5):
+        e.perf.record(first, 100, "ok", 1.0, 5, f"r{i}", "write")
+        e.perf.feedback(f"r{i}", 0.4)
+    second = run("b")
+    assert second != first
+    assert e.store.group_info(e.client["client_id"], "book")["pinned_model"] == second

@@ -749,10 +749,11 @@ class TaskStore:
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             now = self.clock()
             pin = self._pin(r) if r["affinity"] == "prefer" else None
-            if pin not in (None, model) and not c.execute(
+            if pin not in (None, model) and (self._below_quality(r, pin) or not c.execute(
                     "SELECT 1 FROM tasks WHERE client_id=? AND grp=? AND status='done' AND model_used=? LIMIT 1",
-                    (r["client_id"], r["grp"], pin)).fetchone():
-                self._set_pin(c, r["client_id"], r["grp"], model, force=True)    # the pin never delivered: follow the work
+                    (r["client_id"], r["grp"], pin)).fetchone()):
+                # the pin never delivered, or is no longer good enough: follow the work
+                self._set_pin(c, r["client_id"], r["grp"], model, force=True)
             self._finish(c, r, "done", now, result=result, usage=usage, model=model)
             if r["cache_key"] and not usage.get("truncated"):
                 c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?,?,?)",
@@ -851,11 +852,13 @@ class TaskStore:
         if not self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],
                                 out, r["min_context"], cands=[cand]):
             return "not_capable"
-        if r["min_quality"] is not None and self.perf:
-            q = self.perf.quality(cand.model.name, r["kind"])
-            if q and q["score"] < r["min_quality"]:
-                return "min_quality"
+        if self._below_quality(r, cand.model.name):
+            return "min_quality"
         return "beyond_learned_ceiling" if self._beyond_ceiling(r, cand, out) else None
+
+    def _below_quality(self, r, model: str) -> bool:
+        q = self.perf.quality(model, r["kind"]) if r["min_quality"] is not None and self.perf else None
+        return bool(q) and q["score"] < r["min_quality"]
 
     def _beyond_ceiling(self, r, cand, out) -> bool:
         """Learned ceiling (perf.py) rules the model out, but only while another capable model remains;

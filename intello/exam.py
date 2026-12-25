@@ -196,7 +196,7 @@ class Examiner:
             try:
                 _, t = self.store.submit(client, {
                     "kind": KIND, "prompt": prompt(paper(seed)), "models": [name], "mode": "idle", "priority": 0, "max_attempts": 1,
-                    "output": {"format": "text", "max_tokens": 6000}, "expires_at": iso(now + 3 * 3600)})
+                    "output": {"format": "text", "max_tokens": 6000}, "expires_at": iso(now + 3600)})
                 self.st.update(task=t["task_id"], model=name, seed=seed)
             except TaskError:                      # for example a context window that is too small
                 self.st["skip"][name] = now

@@ -147,3 +147,18 @@ def test_a_slip_in_the_working_does_not_hide_the_answers():
     e.exam.tick()
     with e.store._db() as c:
         assert json.loads(c.execute("SELECT output FROM tasks WHERE kind='exam'").fetchone()["output"])["format"] == "text"
+
+
+def test_a_model_that_keeps_refusing_holds_up_the_others_for_an_hour_at_most():
+    """Seen live: papers go one at a time, and a paper for a model that always answered 429 blocked the rest for hours."""
+    e = with_exam({"big": 13, "mid": 5})
+    e.exam.tick()
+    first = e.exam.st["model"]
+    e.gate.hold(next(c for c in e.reg.candidates(e.gate.env) if c.model.name == first), e.t[0] + 86400, "429")
+    e.t[0] += 3601
+    e.store.expire_due()
+    e.exam.tick()
+    assert e.exam.st["task"] is None and first in e.exam.st["skip"]
+    e.t[0] += exam.GAP_S
+    e.exam.tick()
+    assert e.exam.st["task"] and e.exam.st["model"] != first

@@ -1070,16 +1070,16 @@ class TaskStore:
                 AND needs NOT LIKE '["upstream:%' GROUP BY 1""", (now - 3600,))}
             w = {r["client_id"]: r["weight"] or 1.0 for r in c.execute("SELECT client_id, weight FROM clients")}
             cap = c.execute("SELECT idle_per_day FROM clients WHERE client_id=?", (client_id,)).fetchone()
-            day = c.execute("""SELECT COUNT(*) FROM tasks WHERE client_id=? AND status='done' AND started_at>?
-                AND needs NOT LIKE '["upstream:%'""", (client_id, now - 86400)).fetchone()[0]
+            day, hour = (c.execute("""SELECT COUNT(*) FROM tasks WHERE client_id=? AND status='done' AND started_at>?
+                AND needs NOT LIKE '["upstream:%'""", (client_id, now - s)).fetchone()[0] for s in (86400, 3600))
         others = (set(q) | {k for k, n in ran.items() if n >= 10}) - {client_id}        # a few calls an hour take no share
         mine = w.get(client_id, 1.0)
         share = mine / (mine + sum(w.get(o, 1.0) for o in others))
         n, cap = int(calls * share), cap["idle_per_day"] if cap else None
         if mode == "idle" and cap is not None:
             n = min(n, int(cap * max(1.0, within / 86400)))
-        return {"client_id": client_id, "share": round(share, 3), "calls": n, "queued": q.get(client_id, 0),
-                "done_last_24h": day, "idle_per_day": cap}
+        return {"client_id": client_id, "share": round(share, 3), "within_s": within, "mode": mode, "calls": n, "queued": q.get(client_id, 0),
+                "done_last_hour": hour, "done_last_24h": day, "idle_per_day": cap}
 
     def stats(self, client_id: str) -> dict:
         now = self.clock()

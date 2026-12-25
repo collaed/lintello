@@ -370,10 +370,12 @@ def test_capacity_token_limits_turn_into_calls_and_http_route_is_cached():
     task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
     c = TestClient(app)
     a = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
+    assert a["mode"] == "idle" and a["by_model"]["small"]["calls"] == 168              # the default is what an idle task may use
+    a = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000&mode=interactive").json()
     assert a["by_model"]["small"]["calls"] == 240 and a["totals"]["calls"] < 1000   # 8000 tokens a minute, 2000 per call, 60 minutes
     assert a["cache_ttl_s"] == 45 and a["age_s"] == 0
     e.t[0] += 10
-    b = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
+    b = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000&mode=interactive").json()
     assert b["computed_at"] == a["computed_at"] and b["age_s"] == 10     # served from the cache
     assert c.get("/api/v1/capacity?within=5").status_code == 422
 
@@ -1205,6 +1207,7 @@ def test_capacity_shows_a_clients_own_share_for_a_mode():
     f = lambda mode, **kw: capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0, mode=mode, client_id="cl_a", **kw)
     i, n, d = f("interactive"), f("normal"), f("idle")
     assert (i["totals"]["calls"], n["totals"]["calls"], d["totals"]["calls"]) == (300, 240, 210)       # all, less 20 %, less 30 %
+    assert d["you"]["within_s"] == 3600 and d["you"]["done_last_hour"] == 0
     assert d["you"]["share"] == 1.0 and d["you"]["calls"] == 210
     e.store.submit(e.store.ensure_client("b"), {**BODY, "key": "b", "mode": "idle"})
     e.store.ensure_client("a")

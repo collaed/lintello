@@ -201,10 +201,10 @@ CAP_TTL_S = 45
 
 @router.get("/capacity")
 async def capacity(request: Request, within: float = 3600, tokens_per_call: int = 1500, data: str = "any",
-                   mode: str = "interactive", kind: str = None, min_tier: str = "lite"):
+                   mode: str = "idle", kind: str = None, min_tier: str = "lite"):
     """How many calls the free tiers can serve in the next `within` seconds (default 1 h, max 7 days), per tier and
     per model, split into `committed` (spoken for by queued work, all clients) and `free`. `data=no_training`
-    counts only what a task with that data policy may use; `mode` leaves out what that mode must keep free, `kind` the
+    counts only what a task with that data policy may use; `mode` (default idle, as for tasks) leaves out what that mode must keep free, `kind` the
     models that never gave a usable answer for it, `min_tier` the smaller models. `you` is the calling client's expected part. Cached for 45 s;
     `computed_at` says how fresh it is, so there is no point polling faster."""
     from .. import capacity as cap

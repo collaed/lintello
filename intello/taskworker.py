@@ -248,7 +248,7 @@ class Worker:
                     return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
                                                     "output_tokens": res.output_tokens,
                                                     **({"truncated": True} if res.cut else {})}, cand.model.name)
-                more = REASONING_HEADROOM if res.cut else 0       # asking again with the same cap would be cut again
+                more = REASONING_HEADROOM if res.cut and not blank else 0       # asking again with the same cap would be cut again
                 if blank and cand.model.name not in self.headroom:
                     self.headroom[cand.model.name] = REASONING_HEADROOM
                 elif out["format"] != "json" and (blank or not res.cut):

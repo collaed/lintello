@@ -35,7 +35,7 @@ python3 tools/lintello_smoke.py http://192.168.3.27:8100 --client my-project   #
 | mode | served | budget it may use |
 |---|---|---|
 | `interactive` | first in line | everything, including the interactive reserve |
-| `normal` | as soon as a capable model has a slot | everything above the reserve (20 %; for a limit with a fixed reset it shrinks to 0 towards the reset, because what is left then is lost; in a rolling window at most 50 requests) |
+| `normal` | as soon as a capable model has a slot | everything above the reserve (20 %; for a limit with a fixed reset it shrinks to 0 towards the reset, because what is left then is lost; in a rolling window at most 50 requests a day, or 10 an hour) |
 | `idle` (default) | only on capacity that would otherwise be lost | above the fill threshold: the reserve and 10 % more, plus half of what `interactive` and `normal` calls used over the last day, at most 60 % (falling to 0 as a fixed window nears its reset) |
 
 An `idle` task in the last 10 % of its lifetime (`expires_at`) is treated as `normal`, so it is not dropped for lack of slack. A `normal` task that has waited 10 minutes may dip into the reserve once per 10 minutes per model, so it still progresses under sustained interactive load.

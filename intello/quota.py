@@ -33,7 +33,8 @@ from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
 STATED_DAYS = 7       # a daily limit read from a refusal replaces the declared one this long, then the declared one is tried again
-RESERVE_MAX = 50       # requests kept for interactive calls in a rolling window, at most: it never gives unused ones back
+RESERVE_MAX = {86400: 50, 3600: 10}      # rolling window of at least so many seconds: requests kept for interactive
+                       # calls, at most; such a window never gives unused ones back
 IDLE_SPARE = 0.1      # idle leaves this much more than the reserve and the demand seen
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
@@ -349,7 +350,8 @@ class Gate:
         return st["next_refill"] or now + 60
 
     def reserve_share(self, rule) -> float:
-        return min(self.reserve, RESERVE_MAX / rule.amount) if rule.mode == "rolling" and rule.unit == "requests" else self.reserve
+        most = next((n for s, n in RESERVE_MAX.items() if rule.window_s >= s), None)
+        return min(self.reserve, most / rule.amount) if most and rule.mode == "rolling" and rule.unit == "requests" else self.reserve
 
     def _reserved(self, rule, st, now) -> float:
         """What normal and idle work leaves for interactive calls. In a fixed window only for the time that is left: what is

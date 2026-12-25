@@ -1895,21 +1895,22 @@ def test_a_server_error_of_a_model_pauses_it_but_teaches_no_slower_pace():
     assert state()["safe_interval_s"] == learned and state()["state"] == "cooling"
 
 
-def test_a_large_rolling_limit_keeps_fifty_requests_for_interactive_not_a_fifth():
+def test_a_large_rolling_limit_keeps_a_few_requests_for_interactive_not_a_fifth():
     """Seen live: 400 of 2000 calls a day were kept for interactive calls that never came, and a rolling window never
     gives them back."""
     from intello import capacity
 
-    def left(amount, mode, n):
+    def left(amount, mode, n, per="day"):
         r = copy.deepcopy(REG3)
-        r["models"]["small"]["limits"] = [{"unit": "requests", "amount": amount, "mode": "rolling", "per": "day"}]
+        r["models"]["small"]["limits"] = [{"unit": "requests", "amount": amount, "mode": "rolling", "per": per}]
         e = Env(env=ENV3, reg=r)
         c = cand(e, "small")
         with e.gate._db() as db:
             db.executemany("INSERT INTO usage (account, model, ts, tokens, mode, credits) VALUES (?,?,?,?,?,?)",
-                           [(c.account.name, c.quota_model, e.t[0] - 7200 + i, 1, "idle", 0) for i in range(amount - n)])
+                           [(c.account.name, c.quota_model, e.t[0] - 3000 + i, 1, "idle", 0) for i in range(amount - n)])
         kept = capacity._kept(e.gate, c, e.gate._rules(c)[-1][0], e.gate._rules(c)[-1][1], mode, e.t[0])
         return e.gate.check(c, 10, mode).allowed, round(kept * amount)
     assert left(2000, "normal", 60) == (True, 50) and left(2000, "normal", 50) == (False, 50)
     assert left(2000, "idle", 260) == (True, 250) and left(2000, "idle", 240) == (False, 250)      # and a tenth to spare
+    assert left(110, "idle", 22, "hour") == (True, 21) and left(110, "idle", 20, "hour") == (False, 21)      # an hour: ten
     assert left(100, "normal", 21) == (True, 20) and left(100, "normal", 20) == (False, 20)        # a small limit: a fifth

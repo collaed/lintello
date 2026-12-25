@@ -6,7 +6,9 @@ task of the lowest priority, at most four an hour. Three papers a model, then on
 shown in GET /models/changes; the matcher does not use them.
 """
 import itertools
+import json
 import random
+import re
 from datetime import date, timedelta
 
 from .log import log
@@ -132,6 +134,16 @@ def prompt(qs: list) -> str:
             + "\n\n".join(f"{i}. {q}" for i, (q, _) in enumerate(qs, 1)))
 
 
+def read(text) -> dict:
+    """The answers from a reply. A slip in the long "work" text (a quote that is not escaped) must not cost the paper."""
+    for found in reversed(re.findall(r'"answers"\s*:\s*(\{[^{}]*\})', text or "")):
+        try:
+            return {"answers": json.loads(found)}
+        except ValueError:
+            pass
+    return {}
+
+
 def mark(qs: list, answer) -> float:
     given = answer.get("answers") if isinstance(answer, dict) else None
     given = given if isinstance(given, dict) else {}
@@ -172,9 +184,8 @@ class Examiner:
             t, name = self.store.get(client["client_id"], self.st["task"]), self.st["model"]
             if t and t["status"] in ("queued", "running"):
                 return
-            unusable = t and t["status"] == "failed" and (t["error"] or {}).get("code") == "invalid_output"
-            if t and (t["status"] == "done" or unusable):
-                got = mark(paper(self.st["seed"]), (t["result"] or {}).get("json"))
+            if t and t["status"] == "done":
+                got = mark(paper(self.st["seed"]), read((t["result"] or {}).get("text")))
                 self.st["marks"][name] = (self.st["marks"].get(name, []) + [{"at": now, "mark": got}])[-PAPERS:]
                 log.info("exam: %s %.2f", name, got)
             else:                                  # not the model's fault, for example no quota left today
@@ -185,7 +196,7 @@ class Examiner:
             try:
                 _, t = self.store.submit(client, {
                     "kind": KIND, "prompt": prompt(paper(seed)), "models": [name], "mode": "idle", "priority": 0, "max_attempts": 1,
-                    "output": {"format": "json", "max_tokens": 6000}, "expires_at": iso(now + 3 * 3600)})
+                    "output": {"format": "text", "max_tokens": 6000}, "expires_at": iso(now + 3 * 3600)})
                 self.st.update(task=t["task_id"], model=name, seed=seed)
             except TaskError:                      # for example a context window that is too small
                 self.st["skip"][name] = now

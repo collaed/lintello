@@ -134,3 +134,16 @@ def test_a_model_becomes_large_only_when_it_does_as_well_as_the_chosen_large_one
     assert d["applied"] and d["figures"]["exam"] == 0.57 and e.reg.models["vega-70b"].tier == "large"
     give(e, "nova-8b", 1.0, 1.0, 1.0)
     assert not e.steward.apply(ch("raise", "nova-8b"), "big", e.t[0])[0]["applied"]      # clever, but no work done yet
+
+
+def test_a_slip_in_the_working_does_not_hide_the_answers():
+    """Seen live: an unescaped quote in a long "work" text made the whole answer invalid JSON, marked 0."""
+    qs = exam.paper(1)
+    good = json.dumps({str(i): a for i, (_, a) in enumerate(qs, 1)})
+    assert exam.mark(qs, exam.read('```json\n{"work": "1: he said "coin", so\nthe "answers": {} come last", "answers": ' + good + '}\n```')) == 1.0
+    for junk in (None, "", "I think that", '{"work": "...", "answers": {"1": }}', '{"answers": {"1": "coin"'):
+        assert exam.read(junk) == {}
+    e = with_exam({"big": 13})
+    e.exam.tick()
+    with e.store._db() as c:
+        assert json.loads(c.execute("SELECT output FROM tasks WHERE kind='exam'").fetchone()["output"])["format"] == "text"

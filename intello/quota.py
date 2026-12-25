@@ -98,13 +98,9 @@ def _once_per_pass(fn):
     """Inside Gate.one_pass() the same question about a candidate is answered from memory."""
     @wraps(fn)
     def ask(self, cand, *args):
-        memo = self._memo
-        if memo is None:
+        if self._memo is None:
             return fn(self, cand, *args)
-        key = (fn.__name__, cand.key, *args)
-        if key not in memo:
-            memo[key] = fn(self, cand, *args)
-        return memo[key]
+        return self.once((fn.__name__, cand.key, *args), lambda: fn(self, cand, *args))
     return ask
 
 
@@ -144,6 +140,15 @@ class Gate:
             yield
         finally:
             self._memo = None
+
+    def once(self, key: tuple, fn):
+        """fn(), or inside one_pass() its first answer for this key."""
+        memo = self._memo
+        if memo is None:
+            return fn()
+        if key not in memo:
+            memo[key] = fn()
+        return memo[key]
 
     def _init(self):
         with self._db() as c:

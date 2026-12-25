@@ -926,7 +926,7 @@ class TaskStore:
 
     def static_ok(self, r, cand) -> bool:
         """Capability, tier, context, cost, filter and quality rules (not current quota)."""
-        return self.removed_reason(r, cand) is None
+        return self.gate.once(("static", r["task_id"], cand.key), lambda: self.removed_reason(r, cand) is None)
 
     def removed_reason(self, r, cand) -> str | None:
         """Why this task can never run on this candidate (None = it can). Used by the matcher, validate and explain."""
@@ -973,6 +973,9 @@ class TaskStore:
         return False
 
     def lowest_tier(self, r) -> int:
+        return self.gate.once(("tier", r["task_id"]), lambda: self._lowest_tier(r))
+
+    def _lowest_tier(self, r) -> int:
         cands = self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],
                                  json.loads(r["output"])["max_tokens"], r["min_context"],
                                  cands=self.reg.candidates(self.env))

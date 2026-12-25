@@ -34,7 +34,8 @@ BODY = {"prompt": "Summarize.", "input": {"text": "hello"}, "needs": ["text"]}
 
 class Env:
     def __init__(self, env=ENV, reg=REG, caller=None, transport=None, resolver=None):
-        d = tempfile.mkdtemp()
+        self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)      # removed with this Env
+        d = self._dir.name
         self.t = [T0]
         p = os.path.join(d, "reg.json")
         json.dump(reg, open(p, "w"))

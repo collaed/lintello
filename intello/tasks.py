@@ -33,7 +33,7 @@ TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_t
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
                "providers", "exclude_providers", "models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
                "cache", "replace", "upstream", "request"}
-WAITING_AFTER_S = 1800   # a task queued this long says why in its own view ("waiting")
+WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
 UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
@@ -108,6 +108,8 @@ class TaskStore:
                 result TEXT, usage TEXT, error TEXT, acked INTEGER DEFAULT 0);
             CREATE UNIQUE INDEX IF NOT EXISTS tasks_idem ON tasks(client_id, kind, key) WHERE key IS NOT NULL;
             CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, priority);
+            CREATE INDEX IF NOT EXISTS tasks_queue ON tasks(client_id, needs, min_tier, mode, priority DESC, queued_at) WHERE status='queued';
+            CREATE INDEX IF NOT EXISTS tasks_started ON tasks(started_at);
             CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, task_id TEXT NOT NULL,
                 type TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL);
@@ -134,6 +136,7 @@ class TaskStore:
                 "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
                 "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL",
                 "cache_key": "TEXT", "cache_keep": "INTEGER DEFAULT 0"})
+            c.execute("CREATE INDEX IF NOT EXISTS tasks_pinned ON tasks(queued_at) WHERE status='queued' AND affinity='require'")
             self._add_columns(c, "http_cache", {"model": "TEXT", "keep": "INTEGER DEFAULT 0"})
             self._pins = {(r["client_id"], r["grp"]): r["model"] for r in c.execute("SELECT * FROM groups")}
 
@@ -794,24 +797,32 @@ class TaskStore:
 
     # ---- matching ------------------------------------------------------
     def _recent_runs(self, now) -> dict:
+        """(client, is it an upstream call) -> its share (0 to 1, by weight) of the calls started in the last hour."""
         with self._db() as c:
-            rows = c.execute("""SELECT client_id, COUNT(*) n FROM tasks WHERE started_at>? GROUP BY client_id""",
-                             (now - 3600,)).fetchall()
-            w = {r["client_id"]: r["weight"] or 1.0 for r in c.execute("SELECT client_id, weight FROM clients")}
-        return {r["client_id"]: r["n"] / max(w.get(r["client_id"], 1.0), 0.01) for r in rows}
+            w = {r["client_id"]: max(r["weight"] or 1.0, 0.01) for r in c.execute("SELECT client_id, weight FROM clients")}
+            n = {(r["client_id"], r["up"]): r["n"] / w.get(r["client_id"], 1.0) for r in c.execute(
+                """SELECT client_id, needs LIKE '["upstream:%' up, COUNT(*) n FROM tasks WHERE started_at>? GROUP BY 1, 2""", (now - 3600,))}
+        total = {up: sum(v for k, v in n.items() if k[1] == up) for up in (0, 1)}
+        return {k: v / (total[k[1]] + 10) for k, v in n.items()}         # + 10: a handful of calls is not heavy use
 
     def _queued(self, now, limit=100) -> list:
+        """The first `limit` tasks per client, need, tier and mode, so a large batch never hides other tasks. The groups come
+        from an index alone: reading every row (with its prompt) took seconds for a backlog of 40000."""
         with self._db() as c:
-            # the window is per kind of need and mode: a large batch for one upstream must not hide other tasks
-            return c.execute("""SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY needs, min_tier, mode
-                    ORDER BY priority DESC, queued_at) rn FROM tasks WHERE status='queued' AND COALESCE(not_before,0)<=?
-                    AND retry_at<=? AND (expires_at IS NULL OR expires_at>?)) WHERE rn<=? ORDER BY priority DESC, queued_at""",
-                             (now, now, now, limit)).fetchall()
+            rows = []
+            for g in c.execute("""SELECT DISTINCT client_id, needs, min_tier, mode FROM tasks INDEXED BY tasks_queue
+                    WHERE status='queued'""").fetchall():
+                rows += c.execute("""SELECT * FROM tasks INDEXED BY tasks_queue WHERE status='queued' AND client_id=? AND needs=?
+                    AND min_tier=? AND mode=? AND COALESCE(not_before,0)<=? AND retry_at<=? AND (expires_at IS NULL OR expires_at>?)
+                    ORDER BY priority DESC, queued_at LIMIT ?""", (*g, now, now, now, limit)).fetchall()
+        return sorted(rows, key=lambda r: (-r["priority"], r["queued_at"]))
 
     def effective_priority(self, r, now, recent) -> float:
-        age = min(60.0, (now - r["queued_at"]) / 3600 * 2)  # +2 per hour waiting, capped
-        return (r["priority"] + age - min(30.0, recent.get(r["client_id"], 0))
-                + (100 if r["mode"] == "interactive" else 0))
+        """Modes first, then priority, age (+2 per hour, at most 60) and fair share: up to 150 less for the client that got
+        the most of the last hour's calls. That is more than age can give, so an old backlog never shuts out a new client."""
+        age = min(60.0, (now - r["queued_at"]) / 3600 * 2)
+        return (r["priority"] + age - 150 * recent.get((r["client_id"], int(r["needs"].startswith('["upstream:'))), 0)
+                + {"interactive": 400, "normal": 70}.get(r["mode"], 0))
 
     def gate_modes(self, r, cand, now) -> list:
         """Gate modes to try, in order. interactive: whole budget. normal: above the reserve.
@@ -911,7 +922,8 @@ class TaskStore:
                                  0 if TIERS[cand.model.tier] == self.lowest_tier(r) else 1, r["queued_at"]))
         for r in elig:
             if (self.gate_allows(r, cand, now) and not self._prefer_waits(r, cand, now)
-                    and not self._outpaced(r, cand, now) and not self._outclassed(r, cand, now)):
+                    and not self._outpaced(r, cand, now) and not self._outclassed(r, cand, now)
+                    and not self._unproven(r, cand, now)):
                 return r
         return None
 
@@ -937,7 +949,7 @@ class TaskStore:
         """affinity: require -> a task whose pinned model is gone or parked fails with a distinct code."""
         now = self.clock() if now is None else now
         with self._db() as c:
-            rows = c.execute("SELECT * FROM tasks WHERE status='queued' AND affinity='require'").fetchall()
+            rows = c.execute("SELECT * FROM tasks INDEXED BY tasks_pinned WHERE status='queued' AND affinity='require'").fetchall()
         n = 0
         for r in rows:
             pin = self._pin(r)
@@ -993,6 +1005,21 @@ class TaskStore:
                 return True
         return False
 
+    def _unproven(self, r, cand, now) -> bool:
+        """A task that two models already failed is not for experiments: it waits for a model with good results for this
+        kind of task, when one will be free within the hour."""
+        if r["mode"] == "interactive" or not self.perf or len(json.loads(r["excluded_models"])) < 2:
+            return False
+        good = lambda c: (self.perf.fitness(c.model.name, r["kind"]) or 0) >= UNTESTED
+        if good(cand):
+            return False
+        for other in self.reg.candidates(self.env):
+            if other.model.name != cand.model.name and good(other) and self.static_ok(r, other):
+                d = self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now)
+                if d.allowed or (d.wait_until and d.wait_until <= now + 3600):
+                    return True
+        return False
+
     # ---- observability -------------------------------------------------
     def note_wasted(self, cand, now=None):
         day = time.strftime("%Y-%m-%d", time.gmtime(self.clock() if now is None else now))
@@ -1003,17 +1030,19 @@ class TaskStore:
     def stats(self, client_id: str) -> dict:
         now = self.clock()
         with self._db() as c:
-            q = c.execute("SELECT * FROM tasks WHERE client_id=? AND status='queued'", (client_id,)).fetchall()
+            groups = c.execute("""SELECT kind, min_tier, needs, COUNT(*) n, MIN(queued_at) oldest FROM tasks
+                WHERE client_id=? AND status='queued' GROUP BY 1, 2, 3""", (client_id,)).fetchall()
+            q = c.execute("SELECT * FROM tasks WHERE client_id=? AND status='queued' LIMIT 500", (client_id,)).fetchall()
             done = c.execute("""SELECT status, COUNT(*) n FROM tasks WHERE client_id=? AND finished_at>? GROUP BY status""",
                              (client_id, now - 86400)).fetchall()
             slots = c.execute("SELECT candidate, used, wasted_samples FROM slot_stats WHERE day=?",
                               (time.strftime("%Y-%m-%d", time.gmtime(now)),)).fetchall()
         by_kind, by_tier, by_feat = {}, {}, {}
-        for r in q:
-            by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
-            by_tier[r["min_tier"]] = by_tier.get(r["min_tier"], 0) + 1
-            for f in json.loads(r["needs"]):
-                by_feat[f] = by_feat.get(f, 0) + 1
+        for g in groups:
+            by_kind[g["kind"]] = by_kind.get(g["kind"], 0) + g["n"]
+            by_tier[g["min_tier"]] = by_tier.get(g["min_tier"], 0) + g["n"]
+            for f in json.loads(g["needs"]):
+                by_feat[f] = by_feat.get(f, 0) + g["n"]
         removed = {}
         for r in q:                    # how many candidate slots the policies and exclusions take away from queued work
             for cand in self.reg.candidates(self.env):
@@ -1030,15 +1059,15 @@ class TaskStore:
             rejected.setdefault(x["day"], {})[x["constraint_"]] = x["n"]
         for x in ser:
             series.setdefault(x["day"], {})[x["candidate"]] = {"used": x["used"], "wasted_samples": x["wasted_samples"]}
-        return {"queue_depth": len(q), "by_kind": by_kind, "by_min_tier": by_tier, "by_needed_feature": by_feat,
+        return {"queue_depth": sum(g["n"] for g in groups), "by_kind": by_kind, "by_min_tier": by_tier, "by_needed_feature": by_feat,
                 "candidates_removed_for_queued_tasks": removed, "rejected_submits_by_day": rejected,
                 "capacity_by_day": series,
-                "oldest_waiting_s": round(now - min((r["queued_at"] for r in q), default=now)),
+                "oldest_waiting_s": round(now - min((g["oldest"] for g in groups), default=now)),
                 "last_24h": {r["status"]: r["n"] for r in done},
                 "slots_today": {r["candidate"]: {"used": r["used"], "wasted_samples": r["wasted_samples"]}
                                 for r in slots},
                 "note": "wasted_samples = minutes in which a model had idle capacity and no task was eligible; "
-                        "candidates_removed_for_queued_tasks counts (task, candidate) pairs removed by filters, "
+                        "candidates_removed_for_queued_tasks counts (task, candidate) pairs of at most 500 queued tasks removed by filters, "
                         "exclusions, affinity or min_quality, so an operator can see a policy starving capacity"}
 
     def explain(self, client_id: str, task_id: str) -> dict:

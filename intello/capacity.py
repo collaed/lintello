@@ -113,7 +113,8 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
     uncovered = beyond = 0
     with store._db() as c:                                       # includes tasks that become due inside the horizon
         queued = c.execute("""SELECT * FROM tasks WHERE status='queued' AND (expires_at IS NULL OR expires_at>?)
-            ORDER BY priority DESC, queued_at LIMIT 5000""", (now,)).fetchall()
+            ORDER BY priority DESC LIMIT 5000""", (now,)).fetchall()          # by the index alone: sorting a large backlog takes seconds
+        more = c.execute("SELECT COUNT(*) FROM tasks WHERE status='queued'").fetchone()[0] - len(queued) if len(queued) == 5000 else 0
     for r in queued:
         if (r["not_before"] or 0) > now + within:
             beyond += 1
@@ -126,6 +127,7 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
                 break
         else:
             uncovered += 1
+    uncovered += more if uncovered else 0            # the first 5000 did not fit, so the rest does not either
     cands = [c for c in cands if store.reg.filter_reason({"data": data}, c) is None]
     shown = {c.account.name: c.model.provider for c in cands if c.account.name not in http}
     by_provider = {}

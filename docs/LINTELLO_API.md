@@ -74,7 +74,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
 | `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |
-| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for 30 minutes also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`) |
+| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for a minute also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`) |
 | `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling, quality per kind |
@@ -107,7 +107,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `input.text` / `input.ref` | inline text (max 200 000 chars, else `413`) or an `http(s)` URL fetched when the task is picked |
 | `needs`, `min_tier` | capability filter (default `["text"]`, `lite`). `output.format: "json"` adds `json` for you |
 | `context_tokens` | estimated input + output; default `len(prompt+input)/3 + output.max_tokens` |
-| `priority` | 0–100; waiting adds up to +60, a client's heavy recent use subtracts |
+| `priority` | 0–100, compared within a mode; waiting adds 2 per hour (at most 60), a client's share of the last hour's calls subtracts up to 150 (see *Sharing between clients*) |
 | `mode` | `interactive`, `normal`, `idle` (section 3) |
 | `not_before`, `expires_at` | ISO-8601 UTC. An expired task becomes `expired` and fires its callback |
 | `max_attempts` | 1–10 (default 3). A 429 does not count as an attempt |
@@ -141,7 +141,7 @@ Resubmitting after an ack: an acked task keeps its `key`, so a client that wants
 
 `status`: `queued`, `running`, `done`, `failed`, `expired`, `cancelled`. `result` is `{"text": …}`, `{"json": …}` or `{"http": …}`. On failure `error` is `{"code", "message", "retryable"}` with `code` one of `context_overflow`, `provider_error`, `invalid_output`, `request_too_large`, `no_capable_model`, `pinned_model_unavailable`, `expired`. Results over 64 KB are not inlined in feed/callback bodies: they carry `result_url` instead (fetch it with the same client header).
 
-**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 503/529 (the provider is overloaded): only that model cools down; a `normal` or `idle` task goes back to the queue with no attempt used. Another 5xx or a network error (and a 503 for an `interactive` task): one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. One call over a provider's per-minute token limit (`413`): another model at once, no attempt used; if none is left, `failed` with `request_too_large` (split the input). JSON inside a code fence or after an introductory sentence is accepted when it is most of the answer. Invalid JSON/schema (the error quotes how the answer starts): one immediate stricter retry, then an attempt, on another model when there is one. Empty answer: usually a model that spent `max_tokens` on reasoning, so it is asked again with 2000 tokens more, and Lintello remembers that for the model for a week (`output.max_tokens` is meant for the answer; `usage.output_tokens` can therefore be higher). The same goes for a text that is cut off with less than half of `max_tokens` written. Still empty: another model tries at once, no attempt used, at most twice. Service restart: running tasks go back to `queued`; nothing is lost.
+**Failure behaviour.** 429 or `retry-after` from a provider: only that model is held back until the stated time and the task goes back to the queue (no attempt used). 401/402/403 (bad key, no credit): the whole account is parked for an hour. 503/529 (the provider is overloaded): only that model cools down; a `normal` or `idle` task goes back to the queue with no attempt used. Another 5xx or a network error (and a 503 for an `interactive` task): one attempt, exponential back-off per task. Context overflow: re-matched to a larger window, else `failed`. One call over a provider's per-minute token limit (`413`): another model at once, no attempt used; if none is left, `failed` with `request_too_large` (split the input). JSON inside a code fence or after an introductory sentence is accepted when it is most of the answer. Invalid JSON/schema (the error quotes how the answer starts): one immediate stricter retry, then an attempt, on another model when there is one. Empty answer: usually a model that spent `max_tokens` on reasoning, so it is asked again with 2000 tokens more, and Lintello remembers that for the model for a week (`output.max_tokens` is meant for the answer; `usage.output_tokens` can therefore be higher). The same goes for a text that is cut off with less than half of `max_tokens` written. Still empty: another model tries at once, no attempt used, at most twice; after two such models the task (`normal` or `idle`) goes to a model with good results for its `kind`, as long as one is due to be free within the hour, instead of to an unproven one. Service restart: running tasks go back to `queued`; nothing is lost.
 
 ### 5a. Where the text may go: providers, models and data policy
 
@@ -277,6 +277,17 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 ## 8. Feeding quality back
 
 `POST /tasks/{id}/feedback {"score": 0.0–1.0}` after your own check (spelling fidelity, identification confirmed…). A score below 0.5 counts as a failure at that input size for that model and task `kind`. `GET /models/performance?model=<name>` shows success and latency per input-size band, the learned `learned_ceiling`, and `by_kind` quality. The ceiling is soft: it only redirects a task while another capable model exists, and only the last 30 days count.
+
+## 8a. Sharing between clients
+
+A free slot goes to the task with the highest score: mode first (`interactive` always, then `normal` before `idle` at equal priority), plus `priority` (0–100), plus 2 per hour of waiting (at most 60), minus up to 150 times the client's share of the calls started in the last hour (weighted: a client with weight 2 may use twice as much). In practice:
+
+* two clients with equal backlogs get half each, whoever submitted first and however many tasks each has;
+* a backlog that is more than a day old gets about 70 %, a new client about 30 %, moving to half each as the new tasks age;
+* a client alone gets everything; nothing is held back for clients that ask for nothing;
+* calls to upstream APIs and calls to models are counted separately.
+
+A large backlog can be submitted at once: with 100,000 queued tasks (simulated, 18 KB prompts) one scheduler pass takes about 0.1 s.
 
 ## 9. Discovering what is available
 

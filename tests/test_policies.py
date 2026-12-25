@@ -697,7 +697,7 @@ def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
     assert line() is None
     e.t[0] += tasks.WAITING_AFTER_S
     assert line().startswith("no eligible model has a free slot until ")
-    assert "first in line a1/small: 10 of 100 requests per day left, the last 20 are reserved" in line()
+    assert "first in line a1/small: 8 of 100 requests per day left, the last 20 are reserved" in line()
     e.gate.hold(cand(e, "small"), e.t[0] + 600, "429")
     assert "on hold after 429 until 20" in line()
     e.store.cancel(cid, t["task_id"])
@@ -1091,3 +1091,81 @@ def test_untested_models_are_tried_by_one_task_in_five_when_a_proven_one_is_free
     e.gate.hold(cand(e, "mid"), e.t[0] + 3600, "429")
     _, t = e.submit(kind="write", mode="interactive", key=None)
     assert e.store.next_for(cand(e, "small"))                       # the proven one is not free: anyone may
+
+
+# ---- a large backlog of one client ----------------------------------------
+def _started(e, n, client):
+    """Who gets the next n calls on `small`, when nothing else limits them."""
+    got = []
+    for _ in range(n):
+        r = e.store.next_for(cand(e, "small"))
+        e.store.claim(r["task_id"], cand(e, "small"))
+        e.store.complete(r["task_id"], {"text": "x"}, {}, "small")
+        got.append(r["client_id"] == client)
+    return sum(got)
+
+
+def test_a_backlog_neither_hides_nor_outranks_another_clients_tasks():
+    e = env3()
+    for i in range(150):                                                # more than one window of 100
+        e.submit(key=f"a{i}", mode="idle")
+    e.t[0] += 40 * 3600                                                 # the backlog has all the age it can get
+    late = e.store.ensure_client("late")
+    for i in range(40):
+        e.store.submit(late, {**BODY, "key": f"b{i}", "mode": "idle"})
+    n = _started(e, 40, "cl_late")
+    assert 6 <= n <= 20                                                 # an old backlog leads, but does not take everything
+
+
+def test_equal_backlogs_share_by_weight():
+    e = env3()
+    late = e.store.ensure_client("late")
+    with e.store._db() as c:
+        c.execute("UPDATE clients SET weight=3 WHERE client_id='cl_late'")
+    for i in range(60):
+        e.submit(key=f"a{i}", mode="idle")
+        e.store.submit(late, {**BODY, "key": f"b{i}", "mode": "idle"})
+    assert 26 <= _started(e, 40, "cl_late") <= 33                       # about 3 of 4
+
+
+def test_order_is_interactive_then_normal_then_idle_whatever_the_age_and_use():
+    e = env3()
+    other = e.store.ensure_client("other")
+    for i in range(60):
+        e.submit(key=f"a{i}", mode="idle")
+    e.t[0] += 40 * 3600
+    _started(e, 30, "")
+    e.submit(key="n", mode="normal")
+    assert e.store.next_for(cand(e, "small"))["key"] == "n"             # the heavy user's own normal task before its idle ones
+    e.store.submit(other, {**BODY, "key": "on", "mode": "normal"})
+    e.submit(key="i", mode="interactive")
+    assert e.store.next_for(cand(e, "small"))["key"] == "i"
+
+
+def test_the_queue_query_stays_fast_with_a_large_backlog():
+    import time
+    e = env3()
+    e.submit(key="seed", mode="idle", prompt="x" * 18000)
+    with e.store._db() as c:
+        row = dict(c.execute("SELECT * FROM tasks").fetchone())
+        c.executemany(f"INSERT INTO tasks ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+                      (list({**row, "task_id": f"tsk_{i:016x}", "key": f"k{i}"}.values()) for i in range(5000)))
+    t = time.time()
+    for _ in range(5):
+        assert len(e.store._queued(T0 + 1)) == 100
+    assert time.time() - t < 0.5                                        # was 0.3 s a pass at 5000 tasks, 2.3 s at 40000
+
+
+def test_after_two_empty_answers_a_task_waits_for_a_proven_model():
+    e = env3()
+    for i in range(6):
+        e.perf.record("big", 100, "ok", 1, 50, f"tsk_{i}", "summary")
+    _, t = e.submit(kind="summary", mode="idle")
+    r = lambda: e.store.row(t["task_id"])
+    e.gate.hold(cand(e, "big"), T0 + 600, "429")
+    assert not e.store._unproven(r(), cand(e, "small"), T0)
+    with e.store._db() as c:
+        c.execute("UPDATE tasks SET excluded_models='[\"x\",\"y\"]'")
+    assert e.store._unproven(r(), cand(e, "small"), T0) and not e.store._unproven(r(), cand(e, "big"), T0)
+    e.gate.hold(cand(e, "big"), T0 + 86400, "429")                      # too far away: any model is better than none
+    assert not e.store._unproven(r(), cand(e, "small"), T0)

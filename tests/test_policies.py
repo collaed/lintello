@@ -756,15 +756,25 @@ def test_a_cut_off_text_is_delivered_but_marked_and_never_cached():
     assert e.submit(key=None, mode="interactive", cache="keep", output=out)[1]["status"] == "queued"
 
 
-def test_complete_true_asks_again_with_more_room_then_another_model():
+def test_complete_true_gives_the_room_at_once_then_tries_another_model():
     seen = []
     e = env3(caller=talker({"small": 9000, "mid": 2000}, seen))
     _, t = e.submit(mode="interactive", output={"format": "text", "max_tokens": 500, "complete": True})
     for _ in range(3):
         e.run(e.cycle())
         e.t[0] += 60
-    assert seen == [("small", 500), ("small", 2500), ("mid", 500), ("mid", 2500)]
+    assert seen == [("small", 2500), ("mid", 2500)]
     assert view(e, t)["result"]["text"] == "A complete text." and "truncated" not in view(e, t)["usage"]
+
+
+def test_complete_true_starts_small_where_a_token_limit_leaves_no_room():
+    seen = []
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["limits"] = [{"unit": "tokens", "amount": 2000, "per": "minute", "mode": "rolling"}]
+    e = Env(env=ENV3, reg=r, caller=talker({}, seen))
+    _, t = e.submit(mode="interactive", models=["small"], output={"format": "text", "max_tokens": 500, "complete": True})
+    e.run(e.cycle())
+    assert seen == [("small", 500)] and view(e, t)["status"] == "done"
 
 
 def test_models_that_finish_their_texts_go_first():
@@ -861,7 +871,7 @@ def test_a_text_cut_off_far_below_the_limit_was_hidden_reasoning_and_teaches_hea
                             output={"format": "text", "max_tokens": 500, "complete": complete})
             e.run(e.cycle())
             assert view(e, t)["status"] == "done" and "truncated" not in view(e, t)["usage"]
-        assert seen == [500, 2500, 2500]                          # learned once, then used from the first call
+        assert seen == ([2500, 2500] if complete else [500, 2500, 2500])    # learned once, then used from the first call
 
 
 def test_an_overloaded_provider_costs_a_background_task_no_attempt():

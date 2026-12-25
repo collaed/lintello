@@ -50,6 +50,9 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
             user += f"\nIt must validate against this JSON Schema:\n{json.dumps(output['schema'])}"
         if strict:
             user += "\nYour previous answer was not valid. Output raw JSON only, starting with { or [."
+    elif strict:                # cut off: models repeat a long input at full length unless they know the limit
+        user += (f"\n\nYour whole answer must be at most {max(1, int(output['max_tokens'] * 0.7))} words. "
+                 "Keep what matters most and leave out the rest.")
     return [{"role": "system", "content": SYSTEM + (f"\n\n{system}" if system else "")},
             {"role": "user", "content": user}]
 
@@ -282,14 +285,15 @@ class Worker:
                     return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
                                                     "output_tokens": res.output_tokens,
                                                     **({"truncated": True} if res.cut else {})}, cand.model.name)
-                more = REASONING_HEADROOM if res.cut and not blank and not learn else 0       # asking again with the same cap would be cut again
+                again = room and res.cut and not blank and out["format"] == "text"         # it had the room: now it is told the length
+                more = REASONING_HEADROOM if res.cut and not blank and not learn and not again else 0       # asking again with the same cap would be cut again
                 if learn:
                     self.headroom[cand.model.name] = REASONING_HEADROOM
                     if self.perf:
                         self.perf.learn_headroom(cand.model.name, REASONING_HEADROOM)
                 elif out["format"] != "json" and (blank or not res.cut):
                     break
-                if room and (blank or res.cut):            # it had the extra room already
+                if room and (blank or res.cut) and not again:            # it had the extra room already
                     break
             if blank and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):
                 # nothing to deliver: the model's fault, so another model tries at once and no attempt is used
@@ -378,12 +382,17 @@ class Worker:
         queued = s._queued(now)
         recent = s._recent_runs(now)
         cands = sorted(self.reg.candidates(self.env), key=lambda c: (TIERS[c.model.tier], c.credits(1000)))  # small, then cheap models first
-        for cand in cands:
+        for i, cand in enumerate(cands):
             acct = cand.account
             if self.busy.get(acct.name, 0) >= acct.max_concurrency:
                 continue
             row = s.next_for(cand, now, queued, recent) if queued else None
             if row:
+                # the account's slot goes to the most important task that any of its models can start: a later one takes its own
+                rank = lambda r: round(s.effective_priority(r, now, recent))
+                if any(o.account is acct and (r := s.next_for(o, now, queued, recent)) and rank(r) > rank(row)
+                       for o in cands[i + 1:]):
+                    continue
                 claimed = s.claim(row["task_id"], cand)
                 if claimed:
                     queued = [q for q in queued if q["task_id"] != row["task_id"]]

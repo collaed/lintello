@@ -760,15 +760,30 @@ def test_a_cut_off_text_is_delivered_but_marked_and_never_cached():
     assert e.submit(key=None, mode="interactive", cache="keep", output=out)[1]["status"] == "queued"
 
 
-def test_complete_true_gives_the_room_at_once_then_tries_another_model():
+def test_complete_true_gives_the_room_at_once_then_names_the_length_then_tries_another_model():
     seen = []
     e = env3(caller=talker({"small": 9000, "mid": 2000}, seen))
     _, t = e.submit(mode="interactive", output={"format": "text", "max_tokens": 500, "complete": True})
     for _ in range(3):
         e.run(e.cycle())
         e.t[0] += 60
-    assert seen == [("small", 2500), ("mid", 2500)]
+    assert seen == [("small", 2500), ("small", 2500), ("mid", 2500)]
     assert view(e, t)["result"]["text"] == "A complete text." and "truncated" not in view(e, t)["usage"]
+
+
+def test_a_text_cut_off_with_room_to_spare_is_asked_again_with_its_length():
+    asked = []
+
+    async def reply(c, messages, max_tokens):
+        asked.append((c.model.name, max_tokens, "at most 350 words" in messages[-1]["content"]))
+        told = asked[-1][2]
+        return llmcall.CallResult("A complete text." if told else "Everything again, and", 10, 300 if told else max_tokens, {}, not told)
+    e = env3(caller=reply)
+    _, t = e.submit(mode="interactive", output={"format": "text", "max_tokens": 500, "complete": True})
+    e.run(e.cycle())
+    v = view(e, t)
+    assert asked == [("small", 2500, False), ("small", 2500, True)]
+    assert v["status"] == "done" and v["attempts"] == 1 and v["result"]["text"] == "A complete text."
 
 
 def test_complete_true_starts_small_where_a_token_limit_leaves_no_room():
@@ -1471,3 +1486,16 @@ def test_json_is_asked_for_without_indentation():
     from intello.taskworker import build_messages
     ask = lambda f: build_messages("p", None, {"format": f, "max_tokens": 10})[1]["content"]
     assert "no line breaks or indentation" in ask("json") and "indentation" not in ask("text")
+
+
+def test_a_shared_slot_goes_to_the_higher_priority_task_of_any_model_on_the_account():
+    reg = copy.deepcopy(REG3)
+    reg["models"]["mid"].update(provider="p1", accounts=["a1"])           # small and mid share the one slot of a1
+    del reg["models"]["big"]
+    e = Env(env=ENV3, reg=reg)
+    _, idle = e.submit(kind="write", key=None, mode="idle", models=["small"])
+    _, normal = e.submit(kind="write", key=None, mode="normal", models=["mid"], prompt="chunk")
+    e.run(e.cycle())
+    assert [e.store.row(t["task_id"])["status"] for t in (idle, normal)] == ["queued", "done"]
+    e.run(e.cycle())
+    assert e.store.row(idle["task_id"])["status"] == "done"

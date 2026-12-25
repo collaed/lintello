@@ -72,8 +72,11 @@ def main():
     check("json task validated against schema", d3["status"] == "done" and "city" in d3["result"]["json"],
           f"{d3['model_used']} -> {d3.get('result')}")
     st, fb = call("POST", f"/tasks/{t3['task_id']}/feedback", {"score": 1}); check("feedback", st == 200)
-    st, ev = call("GET", "/tasks/events?since=0&limit=500")
-    mine = {e["event"] for e in ev["events"] if e["task_id"] == t["task_id"]}
+    mine, cursor, more = set(), 0, True
+    while more:                     # a client that has run this often has many events: read them all
+        st, ev = call("GET", f"/tasks/events?since={cursor}&limit=500")
+        mine |= {e["event"] for e in ev["events"] if e["task_id"] == t["task_id"]}
+        more, cursor = bool(ev["events"]), ev["cursor"]
     check("pull feed has queued/running/done", {"task.queued", "task.running", "task.done"} <= mine, str(sorted(mine)))
     st, e2 = call("GET", f"/tasks/events?since={ev['cursor']}"); check("feed cursor resumes with nothing new for old tasks", st == 200)
     st, c = call("POST", "/tasks", {"prompt": "never runs", "key": f"cancel-{time.time()}", "not_before": "2999-01-01T00:00:00Z"})

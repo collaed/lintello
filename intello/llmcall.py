@@ -19,6 +19,7 @@ class CallResult:
     input_tokens: int = 0
     output_tokens: int = 0
     headers: dict = field(default_factory=dict)
+    cut: bool = False        # the provider stopped at max_tokens
 
 
 class ProviderError(Exception):
@@ -103,4 +104,5 @@ async def chat(base_url: str, api_key: str, model_id: str, messages: list, max_t
     except (KeyError, IndexError, TypeError):
         raise ProviderError("server", 200, "malformed response", None, dict(r.headers))
     u = data.get("usage") or {}
-    return CallResult(text, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), dict(r.headers))
+    return CallResult(text, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), dict(r.headers),
+                      str(data["choices"][0].get("finish_reason")).lower() in ("length", "max_tokens"))

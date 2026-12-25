@@ -382,7 +382,7 @@ class TaskStore:
         if out.get("format", "text") not in ("text", "json"):
             raise TaskError(422, "invalid_task", "output.format must be text or json")
         out = {"format": out.get("format", "text"), "schema": out.get("schema"),
-               "max_tokens": int(out.get("max_tokens", 1024))}
+               "max_tokens": int(out.get("max_tokens", 1024)), **({"complete": True} if out.get("complete") else {})}
         if not http:
             if out["format"] == "json" and "json" not in needs:
                 needs = needs + ["json"]
@@ -749,7 +749,7 @@ class TaskStore:
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             now = self.clock()
             self._finish(c, r, "done", now, result=result, usage=usage, model=model)
-            if r["cache_key"]:
+            if r["cache_key"] and not usage.get("truncated"):
                 c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?,?,?)",
                           (r["client_id"], r["cache_key"], json.dumps(result), now, now + RESULT_CACHE_S, model,
                            r["cache_keep"]))

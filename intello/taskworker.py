@@ -228,25 +228,30 @@ class Worker:
                     return self._attempt_failed(tid, "provider_error", f"input ref: {e}")
             res = None
             est_in = max(1, row["context_tokens"] - out["max_tokens"])
+            more = 0
             for strict in (False, True):
                 t0 = time.monotonic()
                 extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
                 res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]),
-                                        min(out["max_tokens"] + self.headroom.get(cand.model.name, 0),
+                                        min(out["max_tokens"] + self.headroom.get(cand.model.name, 0) + more,
                                             max(out["max_tokens"], cand.model.max_output_tokens)), **extra)
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers)
                 self.gate.succeeded(cand)
                 ok, parsed = parse_output(res.content, out)
                 blank = not strip_reasoning(res.content).strip()
-                self._perf(cand, row, res.input_tokens or est_in, "ok" if ok else
-                           ("empty" if blank else "invalid_output"), lat, res.output_tokens)
+                if ok and res.cut and out.get("complete"):
+                    ok, parsed = False, "answer cut off at max_tokens"
+                self._perf(cand, row, res.input_tokens or est_in, "empty" if blank else "truncated" if res.cut and
+                           out["format"] == "text" else "ok" if ok else "invalid_output", lat, res.output_tokens)
                 if ok:
                     return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
-                                                    "output_tokens": res.output_tokens}, cand.model.name)
+                                                    "output_tokens": res.output_tokens,
+                                                    **({"truncated": True} if res.cut else {})}, cand.model.name)
+                more = REASONING_HEADROOM if res.cut else 0       # asking again with the same cap would be cut again
                 if blank and cand.model.name not in self.headroom:
                     self.headroom[cand.model.name] = REASONING_HEADROOM
-                elif out["format"] != "json":
+                elif out["format"] != "json" and (blank or not res.cut):
                     break
             if blank and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):
                 # nothing to deliver: the model's fault, so another model tries at once and no attempt is used

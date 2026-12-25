@@ -734,3 +734,61 @@ def test_unknown_fields_are_reported_instead_of_dropped_silently():
     with pytest.raises(tasks.TaskError) as x:
         e.store.patch(e.client["client_id"], t["task_id"], {"priority": 5, "min_tier": "large"})
     assert "min_tier" in x.value.body["error"]["message"]
+
+
+# ---- answers cut off at max_tokens -----------------------------------------
+def talker(length, seen):
+    """Needs `length[model]` tokens for a complete text."""
+    async def reply(c, messages, max_tokens):
+        seen.append((c.model.name, max_tokens))
+        cut = max_tokens < length.get(c.model.name, 0)
+        return llmcall.CallResult("A text that stops in the mid" if cut else "A complete text.", 10, max_tokens, {}, cut)
+    return reply
+
+
+def test_a_cut_off_text_is_delivered_but_marked_and_never_cached():
+    seen = []
+    e = env3(caller=talker({"small": 9000}, seen))
+    out = {"format": "text", "max_tokens": 500}
+    _, t = e.submit(key=None, mode="interactive", cache="keep", output=out)
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "done" and view(e, t)["usage"]["truncated"] is True and len(seen) == 1
+    assert e.submit(key=None, mode="interactive", cache="keep", output=out)[1]["status"] == "queued"
+
+
+def test_complete_true_asks_again_with_more_room_then_another_model():
+    seen = []
+    e = env3(caller=talker({"small": 9000, "mid": 2000}, seen))
+    _, t = e.submit(mode="interactive", output={"format": "text", "max_tokens": 500, "complete": True})
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 60
+    assert seen == [("small", 500), ("small", 2500), ("mid", 500), ("mid", 2500)]
+    assert view(e, t)["result"]["text"] == "A complete text." and "truncated" not in view(e, t)["usage"]
+
+
+def test_models_that_finish_their_texts_go_first():
+    e = env3()
+    for i in range(6):
+        e.perf.record("small", 100, "truncated", 1.0, 500, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 1.0, 300, f"m{i}", "write")
+    assert used(e) == "mid"
+    for i in range(6):
+        e.perf.feedback(f"s{i}", 1.0)               # the client is happy with them: its word counts
+        e.perf.feedback(f"m{i}", 1.0)
+    assert used(e, prompt="again") == "small"
+
+
+def test_complete_changes_the_idempotency_hash_only_when_used():
+    e = env3()
+    _, a = e.submit(key="h", output={"format": "text", "max_tokens": 5})
+    assert e.submit(key="h", output={"format": "text", "max_tokens": 5, "complete": False})[1]["task_id"] == a["task_id"]
+    assert err(e, key="h", output={"format": "text", "max_tokens": 5, "complete": True}).status == 409
+
+
+def test_the_provider_finish_reason_is_read():
+    import httpx
+
+    def h(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}, "finish_reason": "length"}], "usage": {}})
+    assert asyncio.run(llmcall.chat("http://p.invalid", "k", "m", [], 5, transport=httpx.MockTransport(h))).cut

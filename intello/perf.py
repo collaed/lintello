@@ -6,7 +6,7 @@ data we derive a *learned ceiling*: the input size where the success rate falls 
 the model's own baseline. The matcher prefers other models above that ceiling, so we find out
 that "120k is fine until ~79k" or "45k is fine until ~42k" without trusting the declared number.
 
-Outcome per run: ok | invalid_output | empty | timeout | server | overflow.
+Outcome per run: ok | truncated (usable, but cut off at max_tokens) | invalid_output | empty | timeout | server | overflow.
 overflow means the provider itself rejected the size: hard evidence that caps the ceiling directly.
 Optional client feedback (score 0-1 per task) counts as a failure below 0.5.
 Only the last WINDOW_DAYS count, so a model that improves gets another chance.
@@ -63,7 +63,7 @@ class Perf:
     def feedback(self, task_id: str, score: float) -> int:
         with self._db() as c:
             # the answer came from the last good run; earlier ones (maybe another model's) did not earn the score
-            n = c.execute("UPDATE runs SET score=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome='ok')",
+            n = c.execute("UPDATE runs SET score=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome IN ('ok','truncated'))",
                           (float(score), task_id)).rowcount
         self._cache.clear()
         self._fit.clear()
@@ -76,7 +76,7 @@ class Perf:
 
     @staticmethod
     def _ok(r) -> bool:
-        return r["outcome"] == "ok" and (r["score"] is None or r["score"] >= 0.5)
+        return r["outcome"] in ("ok", "truncated") and (r["score"] is None or r["score"] >= 0.5)
 
     def bands(self, model: str) -> list:
         m = self.reg.models.get(model)
@@ -107,12 +107,13 @@ class Perf:
         """Quality per task kind: runs, success rate and mean client score."""
         out: dict = {}
         for r in self._rows(model):
-            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "scores": []})
+            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "scores": []})
             k["runs"] += 1
             k["ok"] += self._ok(r)
+            k["cut"] += r["outcome"] == "truncated"
             if r["score"] is not None:
                 k["scores"].append(r["score"])
-        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3),
+        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3), "truncated": v["cut"],
                     "avg_score": round(sum(v["scores"]) / len(v["scores"]), 2) if v["scores"] else None,
                     "scored_runs": len(v["scores"])} for k, v in out.items()}
 
@@ -127,15 +128,15 @@ class Perf:
     def fitness(self, model: str, kind: str, min_samples: int = 5) -> float | None:
         """One number for the choice of model: share of usable answers x mean client score for this task kind, or None
         below min_samples answered runs. A model without enough scores counts at the kind's average score, so it is
-        neither favoured nor penalised. Provider outages (server, timeout) say nothing about quality and are left out."""
+        neither favoured nor penalised. A text cut off at max_tokens is usable only if the client scored it 0.5 or more. Provider outages (server, timeout) say nothing about quality and are left out."""
         hit = self._fit.get((model, kind))
         if hit and self.clock() - hit[0] < 60:
             return hit[1]
         since = self.clock() - WINDOW_DAYS * 86400
         with self._db() as c:
             n, ok, scored, score = c.execute(
-                "SELECT COUNT(*), SUM(outcome='ok'), COUNT(score), AVG(score) FROM runs WHERE model=? AND kind=? "
-                "AND ts>? AND outcome IN ('ok','invalid_output','empty')", (model, kind, since)).fetchone()
+                "SELECT COUNT(*), SUM(outcome='ok' OR (outcome='truncated' AND COALESCE(score,0)>=0.5)), COUNT(score), AVG(score) FROM runs WHERE model=? AND kind=? "
+                "AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty')", (model, kind, since)).fetchone()
             if n >= min_samples and scored < min_samples:
                 score = c.execute("SELECT AVG(score) FROM runs WHERE kind=? AND ts>?", (kind, since)).fetchone()[0]
         val = None if n < min_samples else ok / n * (1.0 if score is None else score)
@@ -176,7 +177,7 @@ class Perf:
         """Recent latency of successful runs (p50/p90 seconds), or None below LAT_MIN_RUNS samples."""
         with self._db() as c:
             xs = sorted(r[0] for r in c.execute(
-                "SELECT latency_s FROM runs WHERE model=? AND outcome='ok' AND latency_s IS NOT NULL AND ts>?",
+                "SELECT latency_s FROM runs WHERE model=? AND outcome IN ('ok','truncated') AND latency_s IS NOT NULL AND ts>?",
                 (model, self.clock() - LAT_WINDOW_S)))
         if len(xs) < LAT_MIN_RUNS:
             return None

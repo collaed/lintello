@@ -111,7 +111,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `mode` | `interactive`, `normal`, `idle` (section 3) |
 | `not_before`, `expires_at` | ISO-8601 UTC. An expired task becomes `expired` and fires its callback |
 | `max_attempts` | 1–10 (default 3). A 429 does not count as an attempt |
-| `output` | `{format: text|json, schema?, max_tokens}`. With a schema Lintello validates and retries once with a stricter instruction |
+| `output` | `{format: text|json, schema?, max_tokens}`. With a schema Lintello validates and retries once with a stricter instruction. `complete: true`: a text cut off at `max_tokens` is not an answer (see below) |
 | `callback` | `{url, events}`; events from `queued running done failed expired cancelled`, default the four final ones |
 | `metadata` | opaque JSON returned unchanged everywhere |
 | `system`, `temperature` | optional system instruction (kept apart from the prompt, appended to Lintello's own) and sampling temperature 0–2. Both are part of the idempotency hash |
@@ -119,6 +119,8 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `group`, `affinity`, `affinity_wait_s` | keep the tasks of one job on one model (section 5b) |
 | `cache` | `true` or `"keep"`: reuse your own earlier answer to the same request (section 5c); default off for model tasks |
 | `min_quality` | 0–1; skips models whose recorded score for this `kind` is lower, once they have 5 scored runs (section 5b) |
+
+**Cut-off texts.** When a model stops at `max_tokens`, the text ends mid-sentence. The task is still `done`, with `usage.truncated: true`: check it before you publish. With `output.complete: true` Lintello asks the same model once more with 2000 tokens extra, then uses an attempt and tries another model. Without it, models that finish within your limit are preferred for the next tasks of that `kind`. JSON answers that are cut off are asked again with more room in any case. A cut-off answer is never cached.
 
 A field Lintello does not know (a typo, or a newer field) does not fail the task: the submit answer and `/tasks/validate` list it under `ignored_fields`. `PATCH` refuses fields it cannot change.
 

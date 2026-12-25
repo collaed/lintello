@@ -1021,3 +1021,15 @@ def test_json_wrapped_in_a_sentence_or_a_fence_is_used():
     for text in ("See [1] and [2] for the reasons why no JSON can be given here.", '{"a": 1', "No."):
         ok, why = parse_output(text, out)
         assert not ok and text[:20] in why                     # the error shows how the answer began
+
+
+def test_a_model_that_never_gave_a_usable_answer_lets_untested_models_go_first():
+    e = env3()
+    for i in range(5):
+        e.perf.record("small", 100, "empty", 40.0, 0, f"s{i}", "another-kind")
+    assert e.perf.fitness("small", "write") == 0 and e.perf.fitness("mid", "write") is None
+    assert used(e, prompt="new kind of work") == "mid"
+    assert used(e, models=["small"], prompt="only this one is allowed") == "small"      # still never blocked
+    e.perf.record("small", 100, "ok", 1.0, 5, "s9", "another-kind")
+    e.t[0] += 61
+    assert e.perf.fitness("small", "write") is None                                      # it can work: judged per kind again

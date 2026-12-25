@@ -974,6 +974,8 @@ class TaskStore:
             if other.model.kind != "llm" or other.model.name == cand.model.name:
                 continue
             fit = self.perf.fitness(other.model.name, r["kind"])
+            if fit is None and mine == 0:
+                fit = 1.0                # untested beats never worked
             steps = max(0, TIERS[other.model.tier] - TIERS[cand.model.tier])
             # an `other` that would itself step aside for a faster model (_outpaced) is not worth waiting for
             if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and self.slot_free(other)

@@ -151,6 +151,10 @@ class Perf:
                 "AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty')", (model, kind, since)).fetchone()
             if n >= min_samples and scored < min_samples:
                 score = c.execute("SELECT AVG(score) FROM runs WHERE kind=? AND ts>?", (kind, since)).fetchone()[0]
+            if n < min_samples:         # too little for this kind; but a model that never gave a usable answer to anything is a 0
+                n, ok = c.execute("SELECT COUNT(*), SUM(outcome IN ('ok','truncated')) FROM runs WHERE model=? AND ts>? AND "
+                                  "kind!='canary' AND outcome IN ('ok','truncated','invalid_output','empty')", (model, since)).fetchone()
+                n = 0 if ok else n
         val = None if n < min_samples else ok / n * (1.0 if score is None else score)
         self._fit[(model, kind)] = (self.clock(), val)
         return val

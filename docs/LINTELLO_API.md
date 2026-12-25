@@ -74,12 +74,13 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text |
 | `POST /tasks/{id}/feedback` | `{"score": 0..1}` quality signal |
-| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for a minute also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`) |
+| `GET /tasks/{id}/explain` | why a task is still waiting: `reasons` in words, and `blocking` as data per candidate (`unit`: requests, tokens or credits, `per`, `limit`, `left`, `needed`, `kept_free`, `refills`), so you can size a call to fit. A task queued for a minute also says it in one line in its own view (`GET /tasks/{id}`, field `waiting`). `earliest_start` is the soonest moment a model could take it; other tasks may still go first |
 | `GET /tasks/stats` | your queue depth, 24 h outcomes, per-model slots used and idle samples |
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
-| `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling, quality per kind |
+| `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling; per kind: quality, p50/p95 latency, answer size |
 | `GET /quota` | per model and rule: limit, used, remaining, `source` (`header`/`counted`), next refill/reset |
-| `GET /me` | your client id and the secret used to sign your callbacks |
+| `GET /me` | your client id, limits, and the secret used to sign your callbacks |
+| `PUT /me/limits` | your own ceiling for background work: `{"idle_per_day": 2000}` (`null` = none) |
 
 ## 5. Submitting a task
 
@@ -165,12 +166,12 @@ If the filters remove every capable model: `422 no_capable_model` with `failed_c
 Tasks that share a `(client, group)` can be kept on one model. `affinity`:
 
 * `none` (default): `group` is only a label (`GET /tasks?group=...`).
-* `prefer`: the first task of the group that is claimed **pins** the group to the model serving it. Later tasks wait up to `affinity_wait_s` (default 1800) for that model, then run on any capable model. The wait is skipped when it cannot succeed: the pinned model is gone or parked, or has no free slot before the wait would end. The task reports `affinity_met: false` when it ran elsewhere. If the pinned model has not delivered any task of the group yet, or its score fell below the task's `min_quality`, the pin moves to the model that did.
+* `prefer`: the first task of the group that is claimed **pins** the group to the model serving it. Later tasks wait up to `affinity_wait_s` (default 1800) for that model, then run on any capable model. The wait is skipped when it cannot succeed: the pinned model is gone or parked, or has no free slot before the wait would end. The task reports `affinity_met: false` when it ran elsewhere. If the pinned model has not delivered any task of the group yet, or its score fell below the task's `min_quality`, the pin moves to the model that did; the task view (`pinned_model_moved`) and `GET /groups/{group}` (`moved`) then say `from` which model, `at` what time and the `reason`.
 * `require`: only the pinned model may serve the task, however long it takes (bounded by `expires_at`). If the pinned model becomes unavailable (removed, no key, blocked by a canary, or parked as `model_gone`, `no_quota` or `auth`) the task fails with `error.code: "pinned_model_unavailable"`, and a `422` at submit says so if the pinned model cannot serve the task at all.
 
 A group can **start on a chosen model** without a first task: send `models: [...]` with `affinity` (the first listed model that can serve the task becomes the pin), or `PUT /groups/{group}` with `{"model": "name"}`. `GET /groups/{group}` shows the pin, whether it is available, task counts and `models_used`; `DELETE /groups/{group}` forgets the pin, so a client restarts a group deliberately.
 
-`min_quality` uses the ledger: per `(model, kind)` the mean of `POST /tasks/{id}/feedback` scores. A model with fewer than 5 scored runs for that kind is admitted, so it can learn. After that it is skipped when its mean is **clearly** below your value: lower by more than the standard error of its scores. So one weak answer among five does not drop a good model, and with more scores the margin shrinks to almost nothing. `GET /models/performance?kind=summary` returns `quality: {avg_score, samples, runs, enough_for_min_quality}` per model, so "0.9 from 40 runs" is distinguishable from "0.9 from 2".
+`min_quality` uses the ledger: per `(model, kind)` the mean of `POST /tasks/{id}/feedback` scores. A model with fewer than 5 scored runs for that kind is admitted, so it can learn. After that it is skipped when its mean is **clearly** below your value: lower by more than the standard error of its scores. So one weak answer among five does not drop a good model, and with more scores the margin shrinks to almost nothing. `GET /models/performance?kind=summary` returns `quality: {avg_score, samples, runs, enough_for_min_quality}` per model, so "0.9 from 40 runs" is distinguishable from "0.9 from 2". Each model's `by_kind` also has `p50_latency_s`, `p95_latency_s`, `empty` (runs without an answer) and `p50_answer_chars`. Compare that last one between models: if your score only measures whether what a model proposed is *correct*, a model that proposes little scores as well as one that does the whole job, and the answer size shows the difference. The score depends on your inputs too: a harder document lowers it for every model.
 
 **Quality also decides who goes first**, without any setting. Per `(model, kind)` the ledger gives a `fitness`: the share of usable answers times the mean feedback score. A model steps aside when another model that is free right now is at least 0.1 better for that kind, or 0.1 more for every tier it is larger, so scarce large models must earn their use. It never blocks: if the better model is busy or out of quota, the other one runs. A model with fewer than 5 runs is tried by one task in five while a proven model is free, and by any task otherwise (unless it never gave a usable answer to any kind of task: then untested models go first), and one with runs but fewer than 5 scores counts at the kind's average score. `GET /tasks/{id}/explain` shows each candidate's `fitness`. Sending feedback is what makes this work.
 
@@ -287,6 +288,10 @@ A free slot goes to the task with the highest score: mode first (`interactive` a
 * a client alone gets everything; nothing is held back for clients that ask for nothing;
 * calls to upstream APIs and calls to models are counted separately.
 
+**Your own ceiling.** `PUT /me/limits` with `{"idle_per_day": 2000}`: at most that many of your `idle` model tasks start per 24 hours (rolling), the rest stay queued and say so in `waiting`. `normal`, `interactive` and upstream tasks do not count. `null` removes it. Fair share looks at the last hour only, so a client alone at night can use up a daily limit; set a ceiling to leave part of it for others.
+
+**Sizing a job.** `GET /capacity?within=86400&mode=idle&kind=write` answers with `you`: `share` (by weight, among the clients with queued work or calls in the last hour), `calls` (your part of what `idle` work may use, your ceiling included), `queued`, and `done_last_24h`, what really got done: trust that figure over the forecast once you have a day of history.
+
 A large backlog can be submitted at once: with 100,000 queued tasks (simulated, 18 KB prompts) one scheduler pass takes about 0.1 s.
 
 ## 9. Discovering what is available
@@ -305,7 +310,9 @@ Each account entry also gives `held_until` with its `held_reason` (`429` = busy 
 * `by_provider`: the same per provider, with its declared `trains_on_inputs`; these figures do add up to `totals`.
 * `&data=no_training` counts only what a task with that data policy may use (default `data=any`), so the cost of the policy is the difference between two numbers.
 
-Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only returns the same answer. It is an estimate (one call per task, no new submissions, no retries); idle mode spends what interactive and normal work leave, so `free` is an upper bound for an idle backfill. Pick `expires_at` from it: if `free` for your tier over 24 h is 300 and you have 400 items, about 100 will expire.
+* `&mode=idle` (or `normal`) leaves out what that mode must keep free; the default counts the whole budget, as an `interactive` task may use it. `&kind=write` leaves out models that never gave a usable answer for that kind. `you` is your own part (section 8a).
+
+Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only returns the same answer. It is an estimate (one call per task, no new submissions, no retries), so `free` is an upper bound. Pick `expires_at` from it: if `free` for your tier over 24 h is 300 and you have 400 items, about 100 will expire.
 
 ### 9b. Canaries: models are tested before you meet them
 

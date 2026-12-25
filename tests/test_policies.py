@@ -1169,3 +1169,82 @@ def test_after_two_empty_answers_a_task_waits_for_a_proven_model():
     assert e.store._unproven(r(), cand(e, "small"), T0) and not e.store._unproven(r(), cand(e, "big"), T0)
     e.gate.hold(cand(e, "big"), T0 + 86400, "429")                      # too far away: any model is better than none
     assert not e.store._unproven(r(), cand(e, "small"), T0)
+
+
+# ---- a client sizing its own work (issues #1 and #9) -----------------------
+def test_a_client_can_cap_its_own_idle_calls_per_day():
+    e = env3()
+    cid = e.client["client_id"]
+    assert e.store.set_limits(cid, {"idle_per_day": 3}) == {"idle_per_day": 3}
+    for i in range(6):
+        e.submit(key=f"a{i}", mode="idle")
+    late = e.store.ensure_client("late")
+    e.store.submit(late, {**BODY, "key": "b", "mode": "idle"})
+    for _ in range(5):
+        e.run(e.cycle())
+        e.t[0] += 30
+    done = lambda c: e.store.stats(c)["last_24h"].get("done", 0)
+    assert done(cid) == 3 and done("cl_late") == 1                      # the ceiling is this client's own
+    _, n = e.submit(key="n", mode="normal")
+    e.run(e.cycle())
+    assert e.store.row(n["task_id"])["status"] == "done"                # and only for idle work
+    e.t[0] += 60
+    q = e.store.list(cid, status="queued")[0]
+    assert "your own ceiling of 3 idle tasks per day" in e.store.waiting(cid, q)
+    e.store.set_limits(cid, {"idle_per_day": None})
+    e.run(e.cycle())
+    assert done(cid) > 4
+    for bad in ({"idle_per_day": -1}, {"idle_per_day": True}, {"idle_per_day": "x"}, {"x": 1}, []):
+        with pytest.raises(tasks.TaskError):
+            e.store.set_limits(cid, bad)
+
+
+def test_capacity_shows_a_clients_own_share_for_a_mode():
+    from intello import capacity
+    e = env3()
+    f = lambda mode, **kw: capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0, mode=mode, client_id="cl_a", **kw)
+    i, n, d = f("interactive"), f("normal"), f("idle")
+    assert (i["totals"]["calls"], n["totals"]["calls"], d["totals"]["calls"]) == (300, 240, 210)       # all, less 20 %, less 30 %
+    assert d["you"]["share"] == 1.0 and d["you"]["calls"] == 210
+    e.store.submit(e.store.ensure_client("b"), {**BODY, "key": "b", "mode": "idle"})
+    e.store.ensure_client("a")
+    assert f("idle")["you"]["share"] == 0.5 and f("idle")["you"]["calls"] == 105
+    e.store.set_limits("cl_a", {"idle_per_day": 20})
+    assert f("idle")["you"]["calls"] == 20 and f("normal")["you"]["calls"] == 120
+    for k in range(6):
+        e.perf.record("big", 100, "empty", 1, 50, f"t{k}", "write")
+    assert f("idle", kind="write")["totals"]["calls"] == 140            # `big` never gave an answer for this kind
+
+
+def test_a_group_move_says_from_where_and_why():
+    e = env3()
+    cid = e.client["client_id"]
+    e.store.pin_group(cid, "g", "mid")
+    e.gate.hold(cand(e, "mid"), T0 + 600, "429")
+    _, t = e.submit(group="g", affinity="prefer", affinity_wait_s=0, mode="interactive", models=["small", "mid"])
+    e.run(e.cycle())
+    v = view(e, t)
+    assert v["pinned_model"] == "small" and v["pinned_model_moved"]["from"] == "mid"
+    assert "had not delivered" in v["pinned_model_moved"]["reason"]
+    assert e.store.group_info(cid, "g")["moved"]["from"] == "mid"
+    again = tasks.TaskStore(e.reg, e.gate, e.store.db_path, e.store.clock, ENV3)
+    assert again.group_info(cid, "g")["moved"]["from"] == "mid"         # kept over a restart
+    e.store.pin_group(cid, "g", "big")                                  # the client's own choice is not a move
+    assert e.store.group_info(cid, "g")["moved"] is None
+
+
+def test_waiting_tasks_give_an_earliest_start():
+    e = env3()
+    e.gate.hold(cand(e, "small"), T0 + 600, "429")
+    _, t = e.submit(mode="normal", models=["small"])
+    x = e.store.explain(e.client["client_id"], t["task_id"])
+    assert x["earliest_start"] == tasks.iso(T0 + 600)
+
+
+def test_performance_per_kind_shows_latency_and_answer_size():
+    e = env3()
+    for i, (lat, n) in enumerate(((10, 100), (20, 200), (90, 300))):
+        e.perf.record("small", 100, "ok", lat, 50, f"t{i}", "write", chars=n)
+    e.perf.record("small", 100, "empty", 5, 50, "t9", "write", chars=0)
+    k = e.perf.by_kind("small")["write"]
+    assert (k["p50_latency_s"], k["p95_latency_s"], k["p50_answer_chars"], k["empty"]) == (20, 90, 200, 1)

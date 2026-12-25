@@ -131,14 +131,17 @@ class TaskStore:
                 candidate TEXT NOT NULL, day TEXT NOT NULL, used INTEGER DEFAULT 0, wasted_samples INTEGER DEFAULT 0,
                 PRIMARY KEY (candidate, day));
             """)
-            self._add_columns(c, "clients", {"policy": "TEXT"})
+            self._add_columns(c, "clients", {"policy": "TEXT", "idle_per_day": "INTEGER"})
+            self._add_columns(c, "groups", {"moved": "TEXT"})
             self._add_columns(c, "tasks", {
                 "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
                 "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL",
                 "cache_key": "TEXT", "cache_keep": "INTEGER DEFAULT 0"})
             c.execute("CREATE INDEX IF NOT EXISTS tasks_pinned ON tasks(queued_at) WHERE status='queued' AND affinity='require'")
             self._add_columns(c, "http_cache", {"model": "TEXT", "keep": "INTEGER DEFAULT 0"})
-            self._pins = {(r["client_id"], r["grp"]): r["model"] for r in c.execute("SELECT * FROM groups")}
+            pins = c.execute("SELECT * FROM groups").fetchall()
+            self._pins = {(r["client_id"], r["grp"]): r["model"] for r in pins}
+            self._moves = {(r["client_id"], r["grp"]): json.loads(r["moved"]) for r in pins if r["moved"]}
 
     @staticmethod
     def _add_columns(c, table, cols):
@@ -169,6 +172,21 @@ class TaskStore:
         with self._db() as c:
             n = c.execute("UPDATE clients SET policy=? WHERE client_id=?", (json.dumps(pol), client_id)).rowcount
         return pol if n else None
+
+    def set_limits(self, client_id: str, body: dict) -> dict:
+        """A client's own ceilings: {"idle_per_day": n}, model tasks in `idle` mode started per 24 hours; null = none."""
+        n = body.get("idle_per_day") if isinstance(body, dict) and set(body) == {"idle_per_day"} else -1
+        if n is not None and (not isinstance(n, int) or isinstance(n, bool) or n < 0):
+            raise TaskError(422, "invalid_task", 'send {"idle_per_day": <whole number of 0 or more, or null>}')
+        with self._db() as c:
+            c.execute("UPDATE clients SET idle_per_day=? WHERE client_id=?", (n, client_id))
+        return {"idle_per_day": n}
+
+    def _idle_left(self, c, now) -> dict:
+        """client -> idle model tasks it may still start under its own ceiling, for the clients that set one."""
+        return {r["client_id"]: max(0, r["idle_per_day"] - c.execute("""SELECT COUNT(*) FROM tasks WHERE client_id=? AND started_at>?
+                AND mode='idle' AND needs NOT LIKE '["upstream:%'""", (r["client_id"], now - 86400)).fetchone()[0])
+                for r in c.execute("SELECT client_id, idle_per_day FROM clients WHERE idle_per_day IS NOT NULL").fetchall()}
 
     def client_policy(self, client: dict) -> dict:
         # validated when it was set; a model that has since left the registry must not make every submit fail
@@ -265,12 +283,18 @@ class TaskStore:
             self._set_pin(c, client_id, grp, model, force)
         return self._pins[(client_id, grp)]
 
-    def _set_pin(self, c, client_id, grp, model, force=False):
-        if force or (client_id, grp) not in self._pins:
-            c.execute("""INSERT INTO groups (client_id, grp, model, pinned_at) VALUES (?,?,?,?)
-                ON CONFLICT(client_id, grp) DO UPDATE SET model=excluded.model, pinned_at=excluded.pinned_at""",
-                      (client_id, grp, model, self.clock()))
-            self._pins[(client_id, grp)] = model
+    def _set_pin(self, c, client_id, grp, model, force=False, why=None):
+        """`why`: the service moves the group (a client's own choice is not a move)."""
+        k = (client_id, grp)
+        if force or k not in self._pins:
+            moved = {"from": self._pins[k], "at": iso(self.clock()), "reason": why} if why else None
+            c.execute("""INSERT INTO groups (client_id, grp, model, pinned_at, moved) VALUES (?,?,?,?,?)
+                ON CONFLICT(client_id, grp) DO UPDATE SET model=excluded.model, pinned_at=excluded.pinned_at, moved=excluded.moved""",
+                      (client_id, grp, model, self.clock(), json.dumps(moved) if moved else None))
+            self._pins[k] = model
+            self._moves.pop(k, None)
+            if moved:
+                self._moves[k] = moved
 
     def unpin_group(self, client_id: str, grp: str) -> bool:
         with self._db() as c:
@@ -287,6 +311,7 @@ class TaskStore:
         pin = self._pins.get((client_id, grp))
         return {"group": grp, "pinned_model": pin,
                 "pinned_model_available": None if not pin else not self._pin_unavailable(pin, self.clock()),
+                "moved": self._moves.get((client_id, grp)) if pin else None,
                 "tasks": {r["status"]: r["n"] for r in st}, "models_used": {r["model_used"]: r["n"] for r in used}}
 
     def rotate(self, client_id: str, what: str) -> dict | None:
@@ -604,7 +629,8 @@ class TaskStore:
                 "priority": r["priority"], "mode": r["mode"], "not_before": iso(r["not_before"]),
                 "expires_at": iso(r["expires_at"]), "acked": bool(r["acked"]),
                 "group": r["grp"], "affinity": r["affinity"] if r["grp"] else None,
-                "pinned_model": self._pin(r), "affinity_met": None if r["affinity_met"] is None else bool(r["affinity_met"])}
+                "pinned_model": self._pin(r), "pinned_model_moved": self._moves.get((r["client_id"], r["grp"])) if self._pin(r) else None,
+                "affinity_met": None if r["affinity_met"] is None else bool(r["affinity_met"])}
 
     def _event(self, conn, r, now, status=None):
         """Record a state change for the pull feed and queue a callback if subscribed."""
@@ -758,11 +784,15 @@ class TaskStore:
             r = c.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             now = self.clock()
             pin = self._pin(r) if r["affinity"] == "prefer" else None
-            if pin not in (None, model) and (self._below_quality(r, pin) or not c.execute(
-                    "SELECT 1 FROM tasks WHERE client_id=? AND grp=? AND status='done' AND model_used=? LIMIT 1",
-                    (r["client_id"], r["grp"], pin)).fetchone()):
-                # the pin never delivered, or is no longer good enough: follow the work
-                self._set_pin(c, r["client_id"], r["grp"], model, force=True)
+            if pin not in (None, model):
+                why = None                  # the pin never delivered, or is no longer good enough: follow the work
+                if self._below_quality(r, pin):
+                    why = f"its mean score for {r['kind']} ({self.perf.quality(pin, r['kind'])['score']}) is below min_quality {r['min_quality']}"
+                elif not c.execute("SELECT 1 FROM tasks WHERE client_id=? AND grp=? AND status='done' AND model_used=? LIMIT 1",
+                                   (r["client_id"], r["grp"], pin)).fetchone():
+                    why = "it had not delivered any task of this group when another model did"
+                if why:
+                    self._set_pin(c, r["client_id"], r["grp"], model, force=True, why=why)
             self._finish(c, r, "done", now, result=result, usage=usage, model=model)
             if r["cache_key"] and not usage.get("truncated"):
                 c.execute("INSERT OR REPLACE INTO http_cache VALUES (?,?,?,?,?,?,?)",
@@ -809,12 +839,16 @@ class TaskStore:
         """The first `limit` tasks per client, need, tier and mode, so a large batch never hides other tasks. The groups come
         from an index alone: reading every row (with its prompt) took seconds for a backlog of 40000."""
         with self._db() as c:
-            rows = []
+            rows, left = [], self._idle_left(c, now)
             for g in c.execute("""SELECT DISTINCT client_id, needs, min_tier, mode FROM tasks INDEXED BY tasks_queue
                     WHERE status='queued'""").fetchall():
-                rows += c.execute("""SELECT * FROM tasks INDEXED BY tasks_queue WHERE status='queued' AND client_id=? AND needs=?
+                got = c.execute("""SELECT * FROM tasks INDEXED BY tasks_queue WHERE status='queued' AND client_id=? AND needs=?
                     AND min_tier=? AND mode=? AND COALESCE(not_before,0)<=? AND retry_at<=? AND (expires_at IS NULL OR expires_at>?)
                     ORDER BY priority DESC, queued_at LIMIT ?""", (*g, now, now, now, limit)).fetchall()
+                if g["mode"] == "idle" and g["client_id"] in left and not g["needs"].startswith('["upstream:'):
+                    got = got[:left[g["client_id"]]]            # one pass may start all of them
+                    left[g["client_id"]] -= len(got)
+                rows += got
         return sorted(rows, key=lambda r: (-r["priority"], r["queued_at"]))
 
     def effective_priority(self, r, now, recent) -> float:
@@ -1027,6 +1061,26 @@ class TaskStore:
             c.execute("""INSERT INTO slot_stats (candidate, day, wasted_samples) VALUES (?,?,1)
                 ON CONFLICT(candidate, day) DO UPDATE SET wasted_samples=wasted_samples+1""", (cand.key, day))
 
+    def own_share(self, client_id: str, mode: str, calls: int, within: float, now: float) -> dict:
+        """What a client may expect of `calls` when every client with queued model tasks, or calls in the last hour, takes part."""
+        with self._db() as c:
+            q = {r[0]: r[1] for r in c.execute("""SELECT client_id, COUNT(*) FROM tasks INDEXED BY tasks_queue WHERE status='queued'
+                AND needs NOT LIKE '["upstream:%' GROUP BY 1""")}
+            ran = {r[0]: r[1] for r in c.execute("""SELECT client_id, COUNT(*) FROM tasks WHERE started_at>?
+                AND needs NOT LIKE '["upstream:%' GROUP BY 1""", (now - 3600,))}
+            w = {r["client_id"]: r["weight"] or 1.0 for r in c.execute("SELECT client_id, weight FROM clients")}
+            cap = c.execute("SELECT idle_per_day FROM clients WHERE client_id=?", (client_id,)).fetchone()
+            day = c.execute("""SELECT COUNT(*) FROM tasks WHERE client_id=? AND status='done' AND started_at>?
+                AND needs NOT LIKE '["upstream:%'""", (client_id, now - 86400)).fetchone()[0]
+        others = (set(q) | set(ran)) - {client_id}
+        mine = w.get(client_id, 1.0)
+        share = mine / (mine + sum(w.get(o, 1.0) for o in others))
+        n, cap = int(calls * share), cap["idle_per_day"] if cap else None
+        if mode == "idle" and cap is not None:
+            n = min(n, int(cap * max(1.0, within / 86400)))
+        return {"client_id": client_id, "share": round(share, 3), "calls": n, "queued": q.get(client_id, 0),
+                "done_last_24h": day, "idle_per_day": cap}
+
     def stats(self, client_id: str) -> dict:
         now = self.clock()
         with self._db() as c:
@@ -1097,8 +1151,16 @@ class TaskStore:
                 soonest = min(soonest or 1e18, r["queued_at"] + r["affinity_wait_s"])
             if d.wait_until and (soonest is None or d.wait_until < soonest):
                 soonest = d.wait_until
-        out = {"task_id": task_id, "status": "queued", "candidates": rows, "removed": removed}
-        if (r["not_before"] or 0) > now:
+        starts = [now if x["can_run_now"] else parse_ts(x["retry_at"]) for x in rows if x["can_run_now"] or x["retry_at"]]
+        out = {"task_id": task_id, "status": "queued", "candidates": rows, "removed": removed,
+               "earliest_start": iso(max(min(starts), r["not_before"] or 0, r["retry_at"] or 0)) if starts else None}
+        with self._db() as c:
+            capped = r["mode"] == "idle" and "upstream:" not in r["needs"] and self._idle_left(c, now).get(client_id) == 0
+            cap = c.execute("SELECT idle_per_day FROM clients WHERE client_id=?", (client_id,)).fetchone()[0] if capped else None
+        if capped:
+            out["earliest_start"] = None
+            out["summary"] = f"your own ceiling of {cap} idle tasks per day is reached (PUT /me/limits); it frees up as the last 24 hours move on"
+        elif (r["not_before"] or 0) > now:
             out["summary"] = f"not_before is {iso(r['not_before'])}; these are the models it would use then"
         elif r["retry_at"] > now:
             out["summary"] = (f"backing off after a failed attempt until {iso(r['retry_at'])}; "
@@ -1124,7 +1186,7 @@ class TaskStore:
             return None
         x = self.explain(client_id, view["task_id"])
         rows = [r for r in x["candidates"] if r["reasons"]]
-        if not rows or any(r["can_run_now"] for r in x["candidates"]):
+        if x["summary"].startswith("your own ceiling") or not rows or any(r["can_run_now"] for r in x["candidates"]):
             return x["summary"]
         first = min(rows, key=lambda r: r["retry_at"] or "9")
         return f"{x['summary']}; first in line {first['candidate']}: {'; '.join(first['reasons'])}"

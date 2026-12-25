@@ -266,7 +266,8 @@ class Worker:
                 if ok and res.cut and (out.get("complete") or (learn and not strict)):
                     ok, parsed = False, "answer cut off at max_tokens"
                 self._perf(cand, row, res.input_tokens or est_in, "empty" if blank else "truncated" if res.cut and
-                           out["format"] == "text" else "ok" if ok else "invalid_output", lat, res.output_tokens)
+                           out["format"] == "text" else "ok" if ok else "invalid_output", lat, res.output_tokens,
+                           len(strip_reasoning(res.content).strip()))
                 if ok:
                     return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
                                                     "output_tokens": res.output_tokens,
@@ -338,9 +339,9 @@ class Worker:
         self.gate.hold(cand, self.store.clock() + llmcall.auth_hold_seconds(e), "auth", scope="account")
         log.warning("account %s parked after %s: %s", cand.account.name, cand.model.name, e)
 
-    def _perf(self, cand, row, input_tokens, outcome, latency, out_tokens):
+    def _perf(self, cand, row, input_tokens, outcome, latency, out_tokens, chars=None):
         if self.perf:
-            self.perf.record(cand.model.name, input_tokens, outcome, latency, out_tokens, row["task_id"], row["kind"])
+            self.perf.record(cand.model.name, input_tokens, outcome, latency, out_tokens, row["task_id"], row["kind"], chars)
 
     def _others_left(self, row, out, cand) -> bool:
         """Another model that the matcher itself would accept for this task (filters, exclusions, quality...)."""

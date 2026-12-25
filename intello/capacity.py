@@ -16,21 +16,30 @@ from intello.quota import UNUSABLE
 TIERS = ("lite", "medium", "large")
 
 
-def _rule_calls(rule, st, within, tpc, now):
+def _kept(gate, cand, rule, scope, mode, now) -> float:
+    """The share of a limit that work in this mode must leave free (quota.Gate.check)."""
+    if mode == "interactive" or (mode == "normal" and rule.unit == "tokens"):
+        return 0.0
+    return gate._idle_threshold(cand, rule, scope, now) if mode == "idle" and rule.mode == "rolling" else gate.reserve
+
+
+def _rule_calls(rule, st, within, tpc, now, kept=0.0):
     end = now + within
     A, W = rule.amount, rule.window_s
     per = (lambda x: x) if rule.unit == "requests" else (lambda x: x / max(tpc, 1e-6))
     if rule.mode == "interval":
         nxt = now if st["remaining"] > 0 else (st["next_refill"] or now)
-        return 0.0 if nxt > end else 1.0 + int((end - nxt) / W)
-    rem = max(0.0, st["remaining"])
+        return 0.0 if nxt > end else 1.0 + int((end - nxt) / W * (1 - kept))
+    rem = max(0.0, st["remaining"]) - kept * A
+    if rule.mode == "fixed":
+        rem = max(0.0, rem)
     if rule.mode == "fixed":
         nr = st.get("next_reset") or end + 1
-        return per(rem + (0 if nr > end else (1 + int((end - nr) / W)) * A))
+        return per(rem + (0 if nr > end else (1 + int((end - nr) / W)) * A * (1 - kept)))
     if st.get("rate"):                                             # leaky bucket: refills evenly
-        return per(rem + st["rate"] * within)
+        return per(max(0.0, rem + st["rate"] * within))
     freed = sum(u for ts, u in st["rows"] if ts + W <= end)        # rolling: old use leaves the window
-    return per(rem + freed + A * max(0.0, within - W) / W)
+    return per(max(0.0, rem + freed) + A * (1 - kept) * max(0.0, within - W) / W)
 
 
 def _p50(perf, cand) -> float:
@@ -38,19 +47,19 @@ def _p50(perf, cand) -> float:
     return max(((perf.latency(cand.model.name) if perf else None) or {}).get("p50_s") or guess, 0.2)
 
 
-def _credit_calls(gate, cand, within, tpc, now):
+def _credit_calls(gate, cand, within, tpc, now, mode="interactive"):
     """Calls the account's credits buy if all go to this model, or None without such a limit."""
-    return min((_rule_calls(r, gate._state(cand, r, s, now), within, cand.credits(tpc), now)
+    return min((_rule_calls(r, gate._state(cand, r, s, now), within, cand.credits(tpc), now, _kept(gate, cand, r, s, mode, now))
                 for r, s in gate._rules(cand) if r.unit == "credits"), default=None)
 
 
-def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
+def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None, mode="interactive"):
     """(model-level calls, account-level cap or None, what limits it)."""
     model_calls, acct_calls, why = None, None, None
     for rule, scope in gate._rules(cand):
         if rule.unit == "credits":            # a price per model: see _credit_calls
             continue
-        n = _rule_calls(rule, gate._state(cand, rule, scope, now), within, tpc, now)
+        n = _rule_calls(rule, gate._state(cand, rule, scope, now), within, tpc, now, _kept(gate, cand, rule, scope, mode, now))
         label = f"{rule.unit}/{rule.mode}"
         if scope is None:
             if acct_calls is None or n < acct_calls:
@@ -70,7 +79,7 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
         cap = within / ps["safe_interval_s"] + 1
         if cap < model_calls:
             model_calls, why = cap, "pacing (adaptive back-off)"
-    paid = _credit_calls(gate, cand, within, tpc, now)
+    paid = _credit_calls(gate, cand, within, tpc, now, mode)
     if paid is not None and paid < model_calls:
         model_calls, why = paid, "credits"
     lat = perf.latency(cand.model.name) if perf else None
@@ -81,14 +90,19 @@ def candidate_calls(gate, perf, cand, within, tpc, now, blocked=None):
     return model_calls, acct_calls, why
 
 
-def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | None = None, data: str = "any") -> dict:
-    """`data="no_training"` reports only the providers such a task may use; queued work is still assigned over all."""
+def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | None = None, data: str = "any",
+             mode: str = "interactive", kind: str | None = None, client_id: str | None = None) -> dict:
+    """`data="no_training"` reports only the providers such a task may use; queued work is still assigned over all.
+    `mode` leaves out what that mode must keep free, `kind` the models that never gave a usable answer for it, and
+    `client_id` adds `you`: that client's part when the calls are shared by weight."""
     now = store.clock() if now is None else now
     cands = store.reg.candidates(store.env)
     http = {c.account.name for c in cands if c.model.kind == "http"}
     cap, acct_cap, limit = {}, {}, {}
     for c in cands:
-        mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now, store.canary and store.canary.blocked(c))
+        useless = kind and perf and c.model.kind == "llm" and perf.fitness(c.model.name, kind) == 0
+        mc, ac, why = candidate_calls(gate, perf, c, within, tpc, now, "no usable answers for this kind" if useless else
+                                      store.canary and store.canary.blocked(c), mode)
         cap[c.key], limit[c.key] = int(mc), why          # finite: the one-call-at-a-time cap always applies
         if ac is not None:
             acct_cap[c.account.name] = min(acct_cap.get(c.account.name, ac), ac)
@@ -102,7 +116,7 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
     slots = {c.account.name: c.account.max_concurrency for c in cands}
     bought = {}                                      # an account's credits go furthest on its cheapest usable model
     for c in cands:
-        n = _credit_calls(gate, c, within, tpc, now)
+        n = _credit_calls(gate, c, within, tpc, now, mode)
         if n is not None:
             bought[c.account.name] = max(bought.get(c.account.name, 0), n if cap[c.key] else 0)
     acct_total = {a: int(min(acct_cap.get(a, 10 ** 9), n, bought.get(a, 10 ** 9), within / fastest[a] * slots[a] if a in fastest else 0))
@@ -162,7 +176,9 @@ def forecast(store, gate, perf, within: float, tpc: int = 1500, now: float | Non
     tot = {"calls": sum(acct_total[a] for a in shown),
            "committed": sum(m["committed"] for m in by_model.values()),
            "free": sum(acct_left[a] for a in shown)}
-    return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc, "data": data,
+    you = store.own_share(client_id, mode, tot["calls"], within, now) if client_id else None
+    return {"computed_at": now, "within_s": within, "tokens_per_call_assumed": tpc, "data": data, "mode": mode, "kind": kind,
+            **({"you": you} if you else {}),
             "totals": {**tot, "queued_not_covered": uncovered, "queued_due_after_horizon": beyond},
             "by_provider": by_provider, "by_tier": by_tier, "by_model": by_model, "by_upstream": upstreams,
             "notes": ["models of one account share its budget, so by_model and by_tier figures are each a maximum and "

@@ -195,10 +195,12 @@ CAP_TTL_S = 45
 
 
 @router.get("/capacity")
-async def capacity(within: float = 3600, tokens_per_call: int = 1500, data: str = "any"):
+async def capacity(request: Request, within: float = 3600, tokens_per_call: int = 1500, data: str = "any",
+                   mode: str = "interactive", kind: str = None):
     """How many calls the free tiers can serve in the next `within` seconds (default 1 h, max 7 days), per tier and
     per model, split into `committed` (spoken for by queued work, all clients) and `free`. `data=no_training`
-    counts only what a task with that data policy may use. Cached for 45 s;
+    counts only what a task with that data policy may use; `mode` leaves out what that mode must keep free, `kind` the
+    models that never gave a usable answer for it. `you` is the calling client's expected part. Cached for 45 s;
     `computed_at` says how fresh it is, so there is no point polling faster."""
     from .. import capacity as cap
     if not 60 <= within <= 7 * 86400:
@@ -207,11 +209,14 @@ async def capacity(within: float = 3600, tokens_per_call: int = 1500, data: str 
         raise TaskError(422, "invalid_task", "tokens_per_call must be 1 to 2000000")
     if data not in ("any", "no_training"):
         raise TaskError(422, "invalid_task", "data must be any or no_training")
-    st = _store()
-    key = (id(st), round(within), tokens_per_call, data)
+    if mode not in ("interactive", "normal", "idle"):
+        raise TaskError(422, "invalid_task", "mode must be interactive, normal or idle")
+    st, cid = _store(), _client(request)["client_id"]
+    key = (id(st), round(within), tokens_per_call, data, mode, kind, cid)
     hit = _CAP_CACHE.get(key)
     if not hit or st.clock() - hit["computed_at"] >= CAP_TTL_S:
-        hit = _CAP_CACHE[key] = cap.forecast(st, state["gate"], state["perf"], within, tokens_per_call, data=data)
+        hit = _CAP_CACHE[key] = cap.forecast(st, state["gate"], state["perf"], within, tokens_per_call, data=data,
+                                              mode=mode, kind=kind, client_id=cid)
     return {**hit, "computed_at": iso(hit["computed_at"]), "age_s": round(st.clock() - hit["computed_at"], 1),
             "cache_ttl_s": CAP_TTL_S}
 
@@ -326,7 +331,13 @@ async def me(request: Request):
     """The caller's identity and the secret used to sign its callbacks."""
     c = _client(request)
     return {"client_id": c["client_id"], "name": c["name"], "callback_secret": c["callback_secret"],
-            "policy": _store().client_policy(c)}
+            "policy": _store().client_policy(c), "limits": {"idle_per_day": c.get("idle_per_day")}}
+
+
+@router.put("/me/limits")
+async def my_limits(request: Request):
+    """The caller's own ceiling for background work: {"idle_per_day": 2000}, or null for none."""
+    return _store().set_limits(_client(request)["client_id"], await _json(request))
 
 
 @router.post("/admin/clients")

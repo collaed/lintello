@@ -40,6 +40,8 @@ class Perf:
                 kind TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER, latency_s REAL,
                 outcome TEXT NOT NULL, score REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
+            if "chars" not in {x["name"] for x in c.execute("PRAGMA table_info(runs)")}:
+                c.execute("ALTER TABLE runs ADD COLUMN chars INTEGER")
             c.execute("CREATE TABLE IF NOT EXISTS headroom (model TEXT PRIMARY KEY, tokens INTEGER NOT NULL, ts REAL NOT NULL)")
 
     @contextmanager
@@ -55,11 +57,12 @@ class Perf:
             conn.close()
 
     def record(self, model: str, input_tokens: int, outcome: str, latency_s: float | None = None,
-               output_tokens: int = 0, task_id: str | None = None, kind: str | None = None):
+               output_tokens: int = 0, task_id: str | None = None, kind: str | None = None,
+               chars: int | None = None):
         with self._db() as c:
-            c.execute("INSERT INTO runs (ts, model, task_id, kind, input_tokens, output_tokens, latency_s, outcome) "
-                      "VALUES (?,?,?,?,?,?,?,?)",
-                      (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome))
+            c.execute("INSERT INTO runs (ts, model, task_id, kind, input_tokens, output_tokens, latency_s, outcome, chars) "
+                      "VALUES (?,?,?,?,?,?,?,?,?)",
+                      (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome, chars))
         self._cache.pop(model, None)
         self._fit.pop((model, kind), None)
 
@@ -117,18 +120,24 @@ class Perf:
         return out
 
     def by_kind(self, model: str) -> dict:
-        """Quality per task kind: runs, success rate and mean client score."""
+        """Per task kind: runs, success rate, mean client score, and latency and size of the usable answers."""
         out: dict = {}
         for r in self._rows(model):
-            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "scores": []})
+            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "empty": 0, "scores": [], "lat": [], "chars": []})
             k["runs"] += 1
             k["ok"] += self._ok(r)
             k["cut"] += r["outcome"] == "truncated"
+            k["empty"] += r["outcome"] == "empty"
             if r["score"] is not None:
                 k["scores"].append(r["score"])
-        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3), "truncated": v["cut"],
+            if r["outcome"] in ("ok", "truncated"):
+                k["lat"] += [r["latency_s"]] if r["latency_s"] is not None else []
+                k["chars"] += [r["chars"]] if r["chars"] is not None else []
+        at = lambda xs, f: round(sorted(xs)[min(len(xs) - 1, int(f * len(xs)))], 2) if xs else None
+        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3), "truncated": v["cut"], "empty": v["empty"],
                     "avg_score": round(sum(v["scores"]) / len(v["scores"]), 2) if v["scores"] else None,
-                    "scored_runs": len(v["scores"])} for k, v in out.items()}
+                    "scored_runs": len(v["scores"]), "p50_latency_s": at(v["lat"], 0.5), "p95_latency_s": at(v["lat"], 0.95),
+                    "p50_answer_chars": at(v["chars"], 0.5)} for k, v in out.items()}
 
     def quality(self, model: str, kind: str, min_samples: int = 5) -> dict | None:
         """Mean client score for one task kind with its sample count, or None below min_samples scored runs

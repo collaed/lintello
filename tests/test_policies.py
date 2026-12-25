@@ -992,3 +992,20 @@ def test_json_gets_its_extra_room_at_once_and_keeps_the_stricter_retry():
     _, t = e.submit(mode="interactive", max_attempts=1, output={"format": "json", "max_tokens": 1000})
     e.run(e.cycle())
     assert view(e, t)["status"] == "done" and seen == [("small", 3000), ("small", 3000)]
+
+
+def test_a_long_answer_gets_more_time():
+    """command-a-vision writes about 25 tokens a second: 3123 tokens took 119.6 s, just inside the old fixed 120 s."""
+    e = env3()
+    seen = []
+
+    async def chat(*a, timeout=120, **k):
+        seen.append(timeout)
+        return llmcall.CallResult("A complete text.", 10, 10, {})
+    old, llmcall.chat = llmcall.chat, chat
+    try:
+        for cap in (500, 4000):
+            e.run(e.worker._default_caller(cand(e, "small"), [], cap))
+    finally:
+        llmcall.chat = old
+    assert seen == [120, 200]

@@ -118,7 +118,8 @@ class Worker:
     async def _default_caller(self, cand, messages, max_tokens, temperature=None):
         defaults = dict(cand.model.request_defaults, **({} if temperature is None else {"temperature": temperature}))
         return await llmcall.chat(self.reg.base_url(cand.model.provider, self.env), cand.account.api_key(self.env),
-                                  cand.model.model_id, messages, max_tokens, defaults)
+                                  cand.model.model_id, messages, max_tokens, defaults,
+                                  timeout=max(120, max_tokens / 20))        # the slowest useful models write 20 to 30 tokens a second
 
     async def _default_fetch(self, url: str) -> str:
         netsafe.check_url(url, **self._resolve)

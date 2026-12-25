@@ -1683,3 +1683,31 @@ def test_one_hung_call_does_not_slow_an_account_down_but_two_in_a_row_do():
     assert state()["state"] == "cooling" and not e.gate.check(small, 10, "interactive").allowed
     e.gate.failed(cand(e, "mid"), None, "HTTP 503")                     # an error that the provider states is believed at once
     assert e.gate.pacer.state(cand(e, "mid").key)["state"] == "cooling"
+
+
+def test_a_task_whose_call_hung_is_tried_again_at_once():
+    """Seen live: 33 tasks waited 32 to 83 s after a hang and then went to another model, while theirs answered again."""
+    e = env3()
+    calls = []
+
+    async def caller(cand, messages, max_tokens, **kw):
+        calls.append(cand.model.name)
+        if len(calls) in hang:
+            raise llmcall.ProviderError("network", 0, "ReadTimeout")
+        return llmcall.CallResult("An answer.", 50, 10, {})
+    e.worker.caller = caller
+    hang = {1}
+    _, t = e.submit(key="a", mode="interactive")
+    e.run(e.cycle())
+    assert e.store.row(t["task_id"])["status"] == "queued" and calls == ["small"]
+    e.run(e.cycle())                                                    # no time has passed
+    assert e.store.row(t["task_id"])["status"] == "done" and calls == ["small", "small"]
+    calls.clear()
+    hang = {1, 2}
+    _, t = e.submit(key="b", mode="interactive")
+    e.run(e.cycle())
+    e.run(e.cycle())
+    e.run(e.cycle())
+    r = e.store.row(t["task_id"])
+    assert r["status"] == "queued" and calls == ["small", "small"]      # the second hang waits and leaves the model alone
+    assert r["retry_at"] > T0 and json.loads(r["excluded_models"]) == ["small"]

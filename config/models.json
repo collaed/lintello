@@ -443,7 +443,10 @@
    ],
    "limits_source": "declared",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   },
   "gemini-2.5-flash": {
    "provider": "google",
@@ -1111,7 +1114,10 @@
    ],
    "limits_source": "assumed",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   },
   "gemini-3.7-flash": {
    "provider": "google",
@@ -1156,7 +1162,10 @@
    ],
    "limits_source": "assumed",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   },
   "gemini-3.8-flash": {
    "provider": "google",
@@ -1201,7 +1210,10 @@
    ],
    "limits_source": "assumed",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   },
   "nemotron-3.5-super-vl@nv": {
    "provider": "nvidia",

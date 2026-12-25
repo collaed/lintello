@@ -1215,7 +1215,6 @@
    ],
    "context_window": 262144,
    "features": [
-    "reasoning",
     "text",
     "tools"
    ],
@@ -1224,7 +1223,10 @@
    "limits": [],
    "limits_source": "account",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   },
   "nemotron-3-nano-omni@nv": {
    "provider": "nvidia",
@@ -1235,7 +1237,6 @@
    ],
    "context_window": 256000,
    "features": [
-    "reasoning",
     "text",
     "tools",
     "vision"
@@ -1245,7 +1246,10 @@
    "limits": [],
    "limits_source": "account",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   },
   "qwen4-35b-a3b@nv": {
    "provider": "nvidia",
@@ -1256,7 +1260,6 @@
    ],
    "context_window": 262144,
    "features": [
-    "reasoning",
     "text",
     "tools",
     "vision"
@@ -1266,7 +1269,10 @@
    "limits": [],
    "limits_source": "account",
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   },
   "inkling-2-small@nv": {
    "provider": "nvidia",

@@ -50,9 +50,11 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
             user += f"\nIt must validate against this JSON Schema:\n{json.dumps(output['schema'])}"
         if strict:
             user += "\nYour previous answer was not valid. Output raw JSON only, starting with { or [."
-    elif strict:                # cut off: models repeat a long input at full length unless they know the limit
+    elif strict or output.get("complete"):      # models repeat a long input at full length unless they know the limit
         user += (f"\n\nYour whole answer must be at most {max(1, int(output['max_tokens'] * 0.7))} words. "
                  "Keep what matters most and leave out the rest.")
+        if strict:
+            user += " Your previous answer was cut off because it was much too long."
     return [{"role": "system", "content": SYSTEM + (f"\n\n{system}" if system else "")},
             {"role": "user", "content": user}]
 

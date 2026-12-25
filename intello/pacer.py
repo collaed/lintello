@@ -32,6 +32,8 @@ STREAK_FORGIVES = 5    # this many successes in a row take one failure off the c
 
 
 class Pacer:
+    _conn = None             # set by Gate.one_pass()
+
     def __init__(self, db_path: str, clock=time.time, rng=random.random):
         self.db_path, self.clock, self.rng = db_path, clock, rng
         with self._db() as c:
@@ -44,6 +46,10 @@ class Pacer:
 
     @contextmanager
     def _db(self):
+        if self._conn:
+            yield self._conn
+            self._conn.commit()
+            return
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=5)
         conn.row_factory = sqlite3.Row

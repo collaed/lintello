@@ -106,6 +106,7 @@ def _once_per_pass(fn):
 
 class Gate:
     _memo: dict | None = None
+    _conn = None             # the open connection of one_pass(), shared with the pacer (same file)
 
     def __init__(self, registry, db_path: str | None = None, clock=time.time, env=os.environ):
         self.reg = registry
@@ -121,6 +122,10 @@ class Gate:
     # ---- storage -------------------------------------------------------
     @contextmanager
     def _db(self):
+        if self._conn:
+            yield self._conn
+            self._conn.commit()
+            return
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=5)
         conn.row_factory = sqlite3.Row
@@ -134,12 +139,14 @@ class Gate:
     @contextmanager
     def one_pass(self):
         """For the matcher, which asks about every task, model and account without a pause: nothing changes meanwhile, so
-        each fact is read from the database once and not once per task."""
-        self._memo = {}
-        try:
-            yield
-        finally:
-            self._memo = None
+        each fact is read from the database once and not once per task, over one connection (opening one takes
+        forty times as long as a query)."""
+        with self._db() as c:
+            self._memo, self._conn, self.pacer._conn = {}, c, c
+            try:
+                yield
+            finally:
+                self._memo = self._conn = self.pacer._conn = None
 
     def once(self, key: tuple, fn):
         """fn(), or inside one_pass() its first answer for this key."""

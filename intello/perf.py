@@ -140,11 +140,12 @@ class Perf:
         """Per task kind: runs, success rate, mean client score, and latency and size of the usable answers."""
         out: dict = {}
         for r in self._rows(model):
-            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "empty": 0, "scores": [], "marks": [], "lat": [], "chars": []})
+            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "empty": 0, "none": 0, "scores": [], "marks": [], "lat": [], "chars": []})
             k["runs"] += 1
             k["ok"] += self._ok(r)
             k["cut"] += r["outcome"] == "truncated"
             k["empty"] += r["outcome"] == "empty"
+            k["none"] += r["outcome"] in ("server", "timeout")
             if r["score"] is not None:
                 k["scores"].append(r["score"])
             if r["judged"] is not None:
@@ -153,7 +154,7 @@ class Perf:
                 k["lat"] += [r["latency_s"]] if r["latency_s"] is not None else []
                 k["chars"] += [r["chars"]] if r["chars"] is not None else []
         at = lambda xs, f: round(sorted(xs)[min(len(xs) - 1, int(f * len(xs)))], 2) if xs else None
-        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3), "truncated": v["cut"], "empty": v["empty"],
+        return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3), "truncated": v["cut"], "empty": v["empty"], "no_answer": v["none"],
                     "avg_score": round(sum(v["scores"]) / len(v["scores"]), 2) if v["scores"] else None,
                     "scored_runs": len(v["scores"]),
                     **({"judged": {"mean": round(sum(v["marks"]) / len(v["marks"]), 2), "n": len(v["marks"])}} if v["marks"] else {}),

@@ -85,7 +85,7 @@ def test_a_failing_model_is_lowered_or_dropped():
     runs(e, "vega-70b", 6)
     runs(e, "vega-70b", 6, "invalid_output")
     assert e.steward.apply(ch("lower", "vega-70b"), "big", e.t[0])[0]["applied"] and e.reg.models["vega-70b"].tier == "lite"
-    runs(e, "vega-70b", 9, "timeout")
+    runs(e, "vega-70b", 9, "empty")
     assert e.steward.apply(ch("drop", "vega-70b"), "big", e.t[0])[0]["applied"]
     assert "vega-70b" not in e.reg.models and "p1/org/vega-70b" in e.cust.st["rejected"]
 
@@ -113,6 +113,18 @@ def test_the_workers_regular_check_asks_the_question():
     e = ready()
     e.run(e.cust.run_if_due())
     assert len(e.store.list("cl_custodian")) == 1
+
+
+def test_an_overloaded_provider_is_not_held_against_the_model():
+    """Seen live: a model with a mean score of 0.98 was lowered because Google answered 503 for it."""
+    e = ready()
+    runs(e, "vega-70b", 12, score=0.98)
+    runs(e, "vega-70b", 30, "server")
+    runs(e, "vega-70b", 10, "timeout")
+    for action in ("lower", "drop"):
+        d = e.steward.apply(ch(action, "vega-70b"), "big", e.t[0])[0]
+        assert d["refused"] == "not enough evidence"
+        assert (d["figures"]["runs"], d["figures"]["no_answer"], d["figures"]["success_rate"]) == (12, 40, 1.0)
 
 
 @pytest.mark.parametrize("answer,score", [

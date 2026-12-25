@@ -66,9 +66,10 @@ if TASKS_ENABLED:
     from intello import gatebridge as _gatebridge
     _gatebridge.install(_gate, _reg)
     _store.perf = _perf.Perf(_reg)
-    from intello import custodian as _custodian
+    from intello import custodian as _custodian, steward as _steward
     _worker = _taskworker.Worker(_store, _gate, _reg, perf=_store.perf)
     _worker.custodian = _custodian.Custodian(_reg, _gate, _store.canary, os.path.join(os.path.dirname(_gate.db_path), "models.auto.json"))
+    _worker.custodian.steward = _steward.Steward(_worker.custodian, _store, _store.perf)
     task_routes.install(app, _store, _gate, _worker, _reg, _store.perf)
 
 # Auth — all credentials from environment variables (NO hardcoded defaults)

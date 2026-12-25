@@ -56,6 +56,7 @@ class Custodian:
                  directory=freelist.fetch):
         self.reg, self.gate, self.canary, self.path = registry, gate, canary, path
         self.lister, self.every_s, self.directory = lister, every_s, directory
+        self.steward = None              # a strong model that reviews the measurements (steward.py)
         self.curated = {n for n, m in registry.models.items() if m.kind == "llm"}
         self.st = {"last_run": 0, "next_run": 0, "added": {}, "disabled": {}, "rejected": {}, "history": [], "public_list": {}}
         if os.path.exists(path):
@@ -138,9 +139,24 @@ class Custodian:
             if passed:
                 a["last_ok"] = now
             elif now - a.get("last_ok", a["at"]) > DROP_AFTER_S:
-                self.st["rejected"][f"{a['spec']['provider']}/{a['spec']['model']}"] = now
-                del self.st["added"][name], self.reg.models[name]
+                self.forget(name, now)
                 rep["dropped"].append(name)
+
+    # ---- changes to what it added, also used by the steward -----------------
+    def forget(self, name: str, now: float):
+        spec = self.st["added"][name]["spec"]
+        self.st["rejected"][f"{spec['provider']}/{spec['model']}"] = now
+        del self.st["added"][name], self.reg.models[name]
+
+    def set_tier(self, name: str, tier: str):
+        self.st["added"][name]["spec"]["tier"] = tier
+        self._install(name, self.st["added"][name]["spec"])
+
+    def save(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.st, f, indent=1)
+        os.replace(tmp, self.path)
 
     async def _read_public_list(self) -> dict:
         old = self.st["public_list"]
@@ -161,16 +177,15 @@ class Custodian:
         answered = any("models" in s for s in rep["providers"].values())
         self.st.update(last_run=now, next_run=now + (self.every_s if answered else RETRY_S))
         self.st["history"] = ([rep] + self.st["history"])[:30]
-        tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.st, f, indent=1)
-        os.replace(tmp, self.path)
+        self.save()
         log.info("custodian: %s", json.dumps({k: rep[k] for k in ("providers", "added", "dropped", "now_paid", "free_again", "public_list")}))
         return rep
 
     async def run_if_due(self):
         if self.every_s > 0 and self.gate.clock() >= self.st["next_run"]:
             await self.run()
+        if self.steward:
+            self.steward.tick()
 
     @staticmethod
     def _raw() -> dict:
@@ -187,7 +202,8 @@ class Custodian:
                           "accounts": {c.account.name: self.canary.blocked(c) or "in use" for c in cands}}
         listed = self.st["public_list"]
         ours = [n for n, x in listed.items() if freelist.used(n, x, self.reg.providers)]
-        return {"public_list": {"source": freelist.URL, "used_here": ours,
+        return {**({"steward": self.steward.report()} if self.steward else {}),
+                "public_list": {"source": freelist.URL, "used_here": ours,
                                 "not_used_here": {n: x for n, x in listed.items() if n not in ours}},
                 "enabled": self.every_s > 0, "last_run": self.st["last_run"] or None, "next_run": self.st["next_run"] or None,
                 "added_by_custodian": auto, "disabled": self.st["disabled"], "rejected": sorted(self.st["rejected"]),

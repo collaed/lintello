@@ -10,6 +10,7 @@ import os
 import signal
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 _data = os.environ.get("INTELLO_DATA_DIR")
 if _data:
@@ -41,4 +42,5 @@ async def _pause_on_usr1():
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "models": len(_reg.models)}
+    problem = _worker.problem()         # 503: Docker shows the container as unhealthy
+    return JSONResponse({"ok": not problem, "problem": problem, "models": len(_reg.models)}, 503 if problem else 200)

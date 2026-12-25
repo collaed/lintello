@@ -28,6 +28,7 @@ from .tasks import BACKOFF_S
 
 TICK_S = float(os.environ.get("INTELLO_TASK_TICK", "2"))
 WAKE_GAP_S = 0.2                 # at most five passes a second
+STALLED_S = 60.0                 # no complete pass for this long: /ping and /health say so
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
@@ -140,6 +141,7 @@ class Worker:
         self._stop = False
         self._paused_until = 0.0
         self._probing = False
+        self.last_pass: float | None = None     # end of the last complete pass (None: the loop has not started)
 
     # ---- provider call -------------------------------------------------
     async def _default_caller(self, cand, messages, max_tokens, temperature=None, json_mode=False):
@@ -607,11 +609,13 @@ class Worker:
     # ---- lifecycle -----------------------------------------------------
     async def run_forever(self):
         self.store.requeue_running()
+        self.last_pass = self.store.clock()
         last_purge = 0.0
         while not self._stop:
             try:
                 await self.tick()
                 await self.deliver_due()
+                self.last_pass = self.store.clock()
                 if not self._probing:                  # never let a slow provider block matching
                     self._probing = True
                     t = asyncio.create_task(self._probe_bg())
@@ -628,6 +632,10 @@ class Worker:
             except asyncio.TimeoutError:
                 pass
             self.wake.clear()
+
+    def problem(self) -> str | None:
+        idle = self.store.clock() - self.last_pass if self.last_pass else 0
+        return f"no complete worker pass for {idle:.0f} s: tasks are accepted but not started" if idle > STALLED_S else None
 
     def paused(self) -> bool:
         return self.store.clock() < self._paused_until

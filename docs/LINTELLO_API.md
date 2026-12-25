@@ -62,7 +62,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /ping` | liveness, your client id, auth mode |
+| `GET /ping` | liveness, your client id, auth mode. `ok: false` with a `problem` when tasks are accepted but no longer started; they stay queued and run once it is fixed |
 | `POST /tasks/validate` | dry run: normalised task, capable models, who could run it now. Nothing is stored |
 | `POST /tasks/test-callback` | send one signed sample delivery to `{"url": …}` to test your receiver |
 | `POST /tasks` | submit (`202` new, `200` same idempotent task) |

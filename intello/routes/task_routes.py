@@ -69,7 +69,8 @@ async def test_callback(request: Request):
 @router.get("/ping")
 async def ping(request: Request):
     c, missing = _client(request), state["registry"].missing_keys(state["gate"].env)
-    return {"ok": True, "service": "intello-tasks", "time": _store().clock(), "client_id": c["client_id"],
+    problem = state["worker"].problem()
+    return {"ok": not problem, **({"problem": problem} if problem else {}), "service": "intello-tasks", "time": _store().clock(), "client_id": c["client_id"],
             "auth_mode": AUTH_MODE(), "models": len(state["registry"].models),
             "upstreams": sorted(set(state["registry"].upstreams) - set(missing)), "upstreams_missing_key": missing}
 

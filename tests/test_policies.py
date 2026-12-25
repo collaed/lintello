@@ -1837,3 +1837,35 @@ def test_a_limit_survives_refusals_in_a_row_and_can_still_relax(tmp_path):
     with p._db() as c:
         c.execute("INSERT INTO pacing (key, cap_interval, interval, last_change) VALUES ('b/m', 10, 10, 0)")
     assert p.check("b/m", "idle") == (True, None, "") and p.state("b/m") == {"state": "normal"}
+
+
+def test_ping_says_so_when_the_worker_no_longer_completes_a_pass(monkeypatch):
+    import asyncio
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello import taskworker
+    from intello.routes import task_routes
+    monkeypatch.setattr(taskworker, "TICK_S", 0.01)
+    monkeypatch.setattr(taskworker, "WAKE_GAP_S", 0)
+    e = env3()
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    ping = lambda: TestClient(app).get("/api/v1/ping").json()
+
+    async def broken():
+        raise TypeError("one bad row")
+
+    async def go():
+        loop = asyncio.create_task(e.worker.run_forever())
+        await asyncio.sleep(0.1)
+        e.t[0] += 3600                                       # a long time, but the passes go on
+        await asyncio.sleep(0.1)
+        before = ping()
+        e.worker.tick = broken
+        e.t[0] += taskworker.STALLED_S + 1
+        await asyncio.sleep(0.1)
+        loop.cancel()
+        return before, ping()
+    before, after = e.run(go())
+    assert before["ok"] is True and "problem" not in before
+    assert after["ok"] is False and "no complete worker pass" in after["problem"]

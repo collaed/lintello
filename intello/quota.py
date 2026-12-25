@@ -33,6 +33,7 @@ from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
 STATED_DAYS = 7       # a daily limit read from a refusal replaces the declared one this long, then the declared one is tried again
+RESERVE_MAX = 50       # requests kept for interactive calls in a rolling window, at most: it never gives unused ones back
 IDLE_SPARE = 0.1      # idle leaves this much more than the reserve and the demand seen
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
@@ -347,11 +348,14 @@ class Gate:
                     return ts + rule.window_s
         return st["next_refill"] or now + 60
 
+    def reserve_share(self, rule) -> float:
+        return min(self.reserve, RESERVE_MAX / rule.amount) if rule.mode == "rolling" and rule.unit == "requests" else self.reserve
+
     def _reserved(self, rule, st, now) -> float:
         """What normal and idle work leaves for interactive calls. In a fixed window only for the time that is left: what is
         still unused at the reset is lost."""
         left = max(0.0, min(1.0, (st["next_reset"] - now) / rule.window_s)) if rule.mode == "fixed" else 1.0
-        return self.reserve * rule.amount * left
+        return self.reserve_share(rule) * rule.amount * left
 
     def _idle_threshold(self, cand, rule, scope, now) -> float:
         """The share idle work leaves free: the interactive reserve, a little spare, and half of what other modes used in one
@@ -361,7 +365,7 @@ class Gate:
             used = c.execute(f"SELECT {'COUNT(*)' if rule.unit == 'requests' else f'SUM({rule.unit})'} FROM usage "
                              "WHERE account=? AND ts>? AND mode!='idle'" + (" AND model=?" if scope else ""),
                              (cand.account.name, now - span, *([scope] if scope else []))).fetchone()[0] or 0
-        return round(min(self.threshold, self.reserve + IDLE_SPARE + 0.5 * used * (rule.window_s / span) / rule.amount), 6)
+        return round(min(self.threshold, self.reserve_share(rule) + IDLE_SPARE + 0.5 * used * (rule.window_s / span) / rule.amount), 6)
 
     # ---- decisions -----------------------------------------------------
     def check(self, cand, tokens: int = 0, mode: str = "idle", now=None) -> Decision:

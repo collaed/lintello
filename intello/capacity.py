@@ -20,7 +20,7 @@ def _kept(gate, cand, rule, scope, mode, now) -> float:
     """The share of a limit that work in this mode must leave free (quota.Gate.check)."""
     if mode == "interactive" or (mode == "normal" and rule.unit == "tokens"):
         return 0.0
-    return gate._idle_threshold(cand, rule, scope, now) if mode == "idle" and rule.mode == "rolling" else gate.reserve
+    return gate._idle_threshold(cand, rule, scope, now) if mode == "idle" and rule.mode == "rolling" else gate.reserve_share(rule)
 
 
 def _rule_calls(rule, st, within, tpc, now, kept=0.0):

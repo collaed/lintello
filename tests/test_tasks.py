@@ -858,6 +858,24 @@ def test_a_failure_with_no_evidence_of_a_too_fast_pace_only_cools_down():
     assert e.gate.check(tiny, 1, "idle").allowed         # first call after the cooldown is the probe
 
 
+def test_a_retry_after_that_proves_wrong_gives_way_to_our_own_backoff():
+    from intello import pacer
+    with tempfile.TemporaryDirectory() as d:
+        t = [T0]
+        p = pacer.Pacer(os.path.join(d, "p.db"), lambda: t[0], rng=lambda: 0.0)
+        waits = []
+        for _ in range(12):
+            until = p.failure("a/m", [], retry_after=1)
+            waits.append(until - t[0])
+            t[0] = until + 0.1
+        assert waits[:5] == [1, 30, 60, 120, 240] and waits[-1] == 3600
+        p.success("a/m", t[0])
+        assert p.failure("a/m", [], retry_after=1) - t[0] == 1            # it answered again: its word counts again
+        with p._db() as c:
+            c.execute("UPDATE pacing SET fails=5000, in_a_row=5000")
+        assert p.failure("a/m", [], retry_after=None) - t[0] == 3600       # no overflow
+
+
 def test_retry_after_is_honoured_exactly():
     e = Env()
     tiny = _tiny(e)

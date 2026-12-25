@@ -5,7 +5,8 @@ Per candidate (account/model) we learn from failures (429, 5xx, timeouts):
   failure      measure the pace we were actually running (mean spacing of our recent calls),
                remember it as `fail_interval`, and set a safe ceiling `cap_interval = fail_interval / BETA`
                (i.e. at most 85 % of the rate that failed). Cool down first: at least the provider's
-               retry-after, otherwise exponential back-off 30 s, 60 s, 120 s ... (capped, with jitter).
+               retry-after, otherwise exponential back-off 30 s, 60 s, 120 s ... (capped, with jitter). When the
+               first call after a retry-after fails too, the back-off is the minimum until a call succeeds.
   recovery     after the cooldown, restart at SLOW_START x the safe spacing (half speed), then each success
                shortens the spacing by STEP (about +5 % rate) until it reaches the safe ceiling. Never faster.
   failing again at the ramped pace sets a new, slower ceiling and doubles the cooldown.
@@ -37,7 +38,9 @@ class Pacer:
             c.execute("""CREATE TABLE IF NOT EXISTS pacing (
                 key TEXT PRIMARY KEY, fails INTEGER DEFAULT 0, streak INTEGER DEFAULT 0, cooldown_until REAL DEFAULT 0,
                 fail_interval REAL, cap_interval REAL, interval REAL, last_call REAL DEFAULT 0, last_change REAL DEFAULT 0,
-                reason TEXT)""")
+                reason TEXT, in_a_row INTEGER DEFAULT 0)""")
+            if "in_a_row" not in {x["name"] for x in c.execute("PRAGMA table_info(pacing)")}:
+                c.execute("ALTER TABLE pacing ADD COLUMN in_a_row INTEGER DEFAULT 0")
 
     @contextmanager
     def _db(self):
@@ -104,16 +107,20 @@ class Pacer:
             failed_at = max(observed or 0, held or 0) or None
             prev_cap = r["cap_interval"] if r and r["cap_interval"] else None
             cap = max(failed_at / BETA if failed_at else 0, prev_cap or 0) or None
-            back = min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** (fails - 1))
-            cool = retry_after if retry_after else back * (1 + 0.1 * self.rng())
-            cool = max(cool, retry_after or 0)
+            in_a_row = (r["in_a_row"] if r else 0) + 1
+            back = lambda n: min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** min(n - 1, 20)) * (1 + 0.1 * self.rng())
+            if retry_after:             # trusted once; if the first call after it fails too, it was wrong ("retry in 1 s", for hours)
+                cool = max(retry_after, back(in_a_row - 1) if in_a_row > 1 else 0)
+            else:
+                cool = back(fails)
             until = now + cool
             c.execute("""INSERT INTO pacing (key, fails, streak, cooldown_until, fail_interval, cap_interval, interval,
-                last_call, last_change, reason) VALUES (?,?,?,?,?,?,?,?,?,?)
+                last_call, last_change, reason, in_a_row) VALUES (?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(key) DO UPDATE SET fails=excluded.fails, streak=0, cooldown_until=excluded.cooldown_until,
                 fail_interval=excluded.fail_interval, cap_interval=excluded.cap_interval, interval=excluded.interval,
-                last_call=excluded.last_call, last_change=excluded.last_change, reason=excluded.reason""",
-                      (key, fails, 0, until, failed_at, cap, cap * SLOW_START if cap else None, 0, until, reason))
+                last_call=excluded.last_call, last_change=excluded.last_change, reason=excluded.reason,
+                in_a_row=excluded.in_a_row""",
+                      (key, fails, 0, until, failed_at, cap, cap * SLOW_START if cap else None, 0, until, reason, in_a_row))
         return until
 
     def success(self, key: str, now=None):
@@ -128,7 +135,7 @@ class Pacer:
             interval = r["interval"]
             if r["cap_interval"] and now >= r["cooldown_until"]:
                 interval = max(r["cap_interval"], interval * STEP)   # speed up gently, never past the ceiling
-            c.execute("UPDATE pacing SET fails=?, streak=?, interval=?, last_call=? WHERE key=?",
+            c.execute("UPDATE pacing SET fails=?, streak=?, interval=?, last_call=?, in_a_row=0 WHERE key=?",
                       (fails, streak, interval, now, key))
 
     def _relax(self, c, r, now):

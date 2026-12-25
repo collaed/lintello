@@ -48,7 +48,7 @@ An `idle` task in the last 10 % of its lifetime (`expires_at`) is treated as `no
 
 **Back-off and cooldown (adaptive pacing).** When a service pushes back (429, 5xx, timeout) Lintello learns from it, per model:
 1. It measures the pace *we* were running just before the failure (mean spacing of our recent calls).
-2. It **cools down**: at least the provider's `retry-after`, otherwise 30 s, 60 s, 120 s … (cap 1 h, +≤10 % jitter), doubling on repeated failure. The cooldown blocks every mode.
+2. It **cools down**: at least the provider's `retry-after`, otherwise 30 s, 60 s, 120 s … (cap 1 h, +≤10 % jitter), doubling on repeated failure. A `retry-after` that proves wrong (the next call is refused too) no longer counts alone: the wait is then also at least 30 s, 60 s, 120 s … until a call succeeds. The cooldown blocks every mode.
 3. It sets a **safe ceiling at 85 % of the failing rate** and restarts at **half of that** (slow start): the first call after the cooldown is a probe, then calls are spaced out, and each success speeds up by about 5 % until the ceiling is reached, never beyond it.
 4. If it fails again at the ceiling, the ceiling drops again and the cooldown doubles.
 5. After 15 minutes of clean running at the ceiling it relaxes the ceiling by 10 %; once that would exceed the rate that originally failed, the memory is cleared (the trouble was transient). Five successes in a row also take one failure off the counter.

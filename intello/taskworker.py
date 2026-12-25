@@ -230,8 +230,8 @@ class Worker:
             res = None
             est_in = max(1, row["context_tokens"] - out["max_tokens"])
             more = 0
-            # a text that must be complete gets its extra room at once, unless a token limit would refuse the call
-            room = REASONING_HEADROOM if out.get("complete") and out["format"] == "text" and (
+            # an answer that is useless when cut off gets its extra room at once, unless a token limit would refuse the call
+            room = REASONING_HEADROOM if (out.get("complete") or out["format"] == "json") and (
                 est_in + out["max_tokens"] + REASONING_HEADROOM <= cand.max_call_tokens) else 0
             for strict in (False, True):
                 t0 = time.monotonic()
@@ -263,7 +263,7 @@ class Worker:
                         self.perf.learn_headroom(cand.model.name, REASONING_HEADROOM)
                 elif out["format"] != "json" and (blank or not res.cut):
                     break
-                if room:            # it had the extra room already
+                if room and (blank or res.cut):            # it had the extra room already
                     break
             if blank and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):
                 # nothing to deliver: the model's fault, so another model tries at once and no attempt is used

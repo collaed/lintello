@@ -554,8 +554,8 @@ def reasoner(needs, seen):
 def test_a_model_that_reasons_inside_max_tokens_gets_headroom_and_keeps_it():
     seen = []
     e = env3(caller=reasoner(1000, seen))
-    for fmt in ("json", "text"):
-        _, t = e.submit(key=None, mode="interactive", models=["small"], max_attempts=1, output={"format": fmt, "max_tokens": 200})
+    for _ in range(2):
+        _, t = e.submit(key=None, mode="interactive", models=["small"], max_attempts=1, output={"format": "text", "max_tokens": 200})
         e.run(e.cycle())
         assert view(e, t)["status"] == "done"
     assert [m for _, m in seen] == [200, 2200, 2200]            # learned once, then used from the first call
@@ -977,3 +977,18 @@ def test_a_paused_worker_starts_nothing_new_for_two_minutes():
     e.t[0] += 121                                  # the restart never came: carry on
     e.run(e.cycle())
     assert view(e, t)["status"] == "done"
+
+
+def test_json_gets_its_extra_room_at_once_and_keeps_the_stricter_retry():
+    """A cut-off JSON answer is never usable, so the first call already has the room of the second one."""
+    seen = []
+
+    async def reply(c, messages, max_tokens):
+        seen.append((c.model.name, max_tokens))
+        if max_tokens < 1500:
+            return llmcall.CallResult('{"a": ', 10, max_tokens, {}, True)
+        return llmcall.CallResult("Sure! It is one." if len(seen) == 1 else '{"a": 1}', 10, 20, {})
+    e = env3(caller=reply)
+    _, t = e.submit(mode="interactive", max_attempts=1, output={"format": "json", "max_tokens": 1000})
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "done" and seen == [("small", 3000), ("small", 3000)]

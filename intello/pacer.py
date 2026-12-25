@@ -125,7 +125,7 @@ class Pacer:
                 fail_interval=excluded.fail_interval, cap_interval=excluded.cap_interval, interval=excluded.interval,
                 last_call=excluded.last_call, last_change=excluded.last_change, reason=excluded.reason,
                 in_a_row=excluded.in_a_row""",
-                      (key, fails, 0, until, failed_at, cap, cap * SLOW_START if cap else None, 0, until, reason, in_a_row))
+                      (key, fails, 0, until, failed_at or (r["fail_interval"] if r else None), cap, cap * SLOW_START if cap else None, 0, until, reason, in_a_row))
         return until
 
     def success(self, key: str, now=None):
@@ -148,7 +148,7 @@ class Pacer:
         if r["interval"] > r["cap_interval"] * 1.0001 or now - r["last_change"] < RELAX_S:
             return
         cap = r["cap_interval"] * RELAX_F
-        if cap <= r["fail_interval"] * RELAX_F:
+        if r["fail_interval"] is None or cap <= r["fail_interval"] * RELAX_F:
             c.execute("DELETE FROM pacing WHERE key=?", (r["key"],))
         else:
             c.execute("UPDATE pacing SET cap_interval=?, interval=?, last_change=? WHERE key=?",

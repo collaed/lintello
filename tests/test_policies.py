@@ -1816,3 +1816,24 @@ def test_the_pace_never_drops_below_one_call_an_hour(tmp_path):
         p.success("k", now)
         now += 60
     assert p.state("k", now)["current_interval_s"] <= 3600
+
+
+def test_a_limit_survives_refusals_in_a_row_and_can_still_relax(tmp_path):
+    """Refused again right after a pause: the pace that failed before stays known, so the limit can relax later."""
+    from intello import pacer
+    t = [1000.0]
+    p = pacer.Pacer(str(tmp_path / "p.db"), clock=lambda: t[0], rng=lambda: 0)
+    p.failure("a/m", [980.0, 990.0, 1000.0])
+    before = p.state("a/m")["failed_at_interval_s"]
+    t[0] = p.state("a/m")["cooldown_until"] + 1
+    p.failure("a/m", [t[0]])
+    assert p.state("a/m")["failed_at_interval_s"] == before == 10.0
+    t[0] = p.state("a/m")["cooldown_until"] + 1
+    for _ in range(40):
+        p.success("a/m")
+        t[0] += 60
+    assert p.check("a/m", "idle")[0]
+    # a row written before this rule: a limit without the pace that failed is forgotten, not an error
+    with p._db() as c:
+        c.execute("INSERT INTO pacing (key, cap_interval, interval, last_change) VALUES ('b/m', 10, 10, 0)")
+    assert p.check("b/m", "idle") == (True, None, "") and p.state("b/m") == {"state": "normal"}

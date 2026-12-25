@@ -1009,3 +1009,15 @@ def test_a_long_answer_gets_more_time():
     finally:
         llmcall.chat = old
     assert seen == [120, 200]
+
+
+def test_json_wrapped_in_a_sentence_or_a_fence_is_used():
+    from intello.taskworker import parse_output
+    out = {"format": "json"}
+    val = {"roles": {"1": "h1"}, "fixes": [{"i": 2, "to": "a } b"}]}
+    raw = json.dumps(val, indent=1)
+    for text in (raw, f"```json\n{raw}\n```", f"Here is the JSON you asked for:\n\n{raw}", f"Sure.\n```json\n{raw}\n```\nI fixed one word."):
+        assert parse_output(text, out) == (True, {"json": val}), text
+    for text in ("See [1] and [2] for the reasons why no JSON can be given here.", '{"a": 1', "No."):
+        ok, why = parse_output(text, out)
+        assert not ok and text[:20] in why                     # the error shows how the answer began

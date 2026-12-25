@@ -59,6 +59,18 @@ def strip_reasoning(text: str) -> str:
     return re.sub(r"^\s*<(think|thought|thinking)>.*?(</\1>\s*|\Z)", "", text, flags=re.S)
 
 
+def _embedded_json(t: str):
+    """The object or array inside a sentence ("Here is the JSON: ...") or a fence, if it is most of the answer."""
+    start = min((i for i in (t.find("{"), t.find("[")) if i >= 0), default=-1)
+    if start < 0:
+        return None
+    try:
+        val, end = json.JSONDecoder().raw_decode(t, start)
+    except ValueError:
+        return None
+    return val if (end - start) * 2 > len(t) else None
+
+
 def parse_output(text: str, output: dict):
     """(ok, result dict or error message)."""
     text = strip_reasoning(text)
@@ -70,7 +82,9 @@ def parse_output(text: str, output: dict):
     try:
         val = json.loads(t)
     except ValueError as e:
-        return False, f"not valid JSON: {e}"
+        val = _embedded_json(t)
+        if val is None:
+            return False, f"not valid JSON: {e}; the answer starts with {t[:120]!r}"
     if output.get("schema"):
         try:
             jsonschema.validate(val, output["schema"])

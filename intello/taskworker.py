@@ -127,6 +127,7 @@ class Worker:
         self.transport = transport      # httpx transport for callbacks (tests)
         self.fetch = fetch or self._default_fetch
         self.http = http or self._default_http
+        self.judge = None               # marks a sample of the answers (judge.py)
         self.custodian = None           # daily review of the providers' model lists (custodian.py)
         self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
@@ -301,9 +302,11 @@ class Worker:
                            out["format"] == "text" else "ok" if ok else "invalid_output", lat, res.output_tokens,
                            len(strip_reasoning(res.content).strip()), None if ok else parsed)
                 if ok:
-                    return s.complete(tid, parsed, {"input_tokens": res.input_tokens,
-                                                    "output_tokens": res.output_tokens,
-                                                    **({"truncated": True} if res.cut else {})}, cand.model.name)
+                    s.complete(tid, parsed, {"input_tokens": res.input_tokens, "output_tokens": res.output_tokens,
+                                             **({"truncated": True} if res.cut else {})}, cand.model.name)
+                    if self.judge:
+                        self.judge.after(row, text, parsed, cand.model.name)
+                    return
                 again = room and res.cut and not blank and out["format"] == "text"         # it had the room: now it is told the length
                 fits = est_in + cap + REASONING_HEADROOM <= cand.max_call_tokens
                 more = REASONING_HEADROOM if res.cut and not blank and not learn and (fits or not again) else 0       # asking again with the same cap would be cut again

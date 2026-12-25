@@ -21,7 +21,7 @@ from .tasks import TaskError, iso
 PER_DAY = int(os.environ.get("INTELLO_STEWARD_PER_DAY", "3"))      # questions a day, 0 = off
 CLIENT, KIND = "custodian", "steward"
 MAX_CHANGES, KEEP_LOG, KEEP_ADVICE = 3, 60, 20
-OWN_KINDS = ("canary", "exam", KIND)               # not work for a client
+OWN_KINDS = ("canary", "exam", "judge", KIND)               # not work for a client
 STEPS = ("lite", "medium", "large")
 
 SYSTEM = """You look after a pool of free LLM accounts over a long period. A scheduler gives each task to the smallest \

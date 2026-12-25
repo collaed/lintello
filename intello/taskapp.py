@@ -16,7 +16,7 @@ if _data:
     for var, name in (("TASKS_DB", "tasks.db"), ("QUOTA_DB", "quota.db"), ("PERF_DB", "perf.db")):
         os.environ.setdefault(var, os.path.join(_data, name))
 
-from intello import custodian, exam, gatebridge, perf, quota, registry, steward, tasks, taskworker  # noqa: E402  (after the env defaults)
+from intello import custodian, exam, gatebridge, judge, perf, quota, registry, steward, tasks, taskworker  # noqa: E402  (after the env defaults)
 from intello.routes import task_routes  # noqa: E402
 
 app = FastAPI(title="Intello task queue")
@@ -27,6 +27,7 @@ _perf = perf.Perf(_reg)
 _store.perf = _perf
 gatebridge.install(_gate, _reg)
 _worker = taskworker.Worker(_store, _gate, _reg, perf=_perf)
+_worker.judge = judge.Judge(_store, _perf)
 _worker.custodian = custodian.Custodian(_reg, _gate, _store.canary, os.path.join(os.path.dirname(_gate.db_path), "models.auto.json"))
 _worker.custodian.steward = steward.Steward(_worker.custodian, _store, _perf)
 _worker.custodian.examiner = exam.Examiner(_worker.custodian, _store)

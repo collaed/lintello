@@ -119,6 +119,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `providers`, `exclude_providers`, `models`, `data` | where the text may go (section 5a) |
 | `group`, `affinity`, `affinity_wait_s` | keep the tasks of one job on one model (section 5b) |
 | `cache` | `true` or `"keep"`: reuse your own earlier answer to the same request (section 5c); default off for model tasks |
+| `judge` | `{sample, criteria?}`: have a random share of the answers marked by a strong model (section 8). Not part of the idempotency hash |
 | `min_quality` | 0–1; skips models whose recorded score for this `kind` is clearly lower, once they have 5 scored runs (section 5b) |
 
 **Cut-off texts.** When a model stops at `max_tokens`, the text ends mid-sentence. The task is still `done`, with `usage.truncated: true` (in the task, the event feed and the callback): check it before you publish. With `output.complete: true` a text gets 2000 tokens more than `max_tokens` from the start (`max_tokens` is then the length you aim for, so say the length in the prompt too); if it is still cut off, the same model is asked once more, with another 2000 tokens and told to stay within 0.7 × `max_tokens` words (so an answer can be longer than you aimed for, but it is complete); if that is cut off too, it uses an attempt and another model tries. Where a provider's token limit leaves no space for this, the first call uses `max_tokens` and only the second one gets more. Without it, models that finish within your limit are preferred for the next tasks of that `kind`. JSON answers always get the extra room like this, because a cut-off JSON is never usable. A cut-off answer is never cached.
@@ -278,6 +279,12 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 ## 8. Feeding quality back
 
 `POST /tasks/{id}/feedback {"score": 0.0–1.0}` after your own check (spelling fidelity, identification confirmed…). A score below 0.5 counts as a failure at that input size for that model and task `kind`. `GET /models/performance?model=<name>` shows success and latency per input-size band, the learned `learned_ceiling`, and `by_kind` quality. The ceiling is soft: it only redirects a task while another capable model exists, and only the last 30 days count.
+
+**Marks by a strong model (`judge`).** A client's own check mostly sees form, and then every model gets about the same score. Send `"judge": {"sample": 0.02, "criteria": "what matters most, optional"}` with your tasks and Lintello marks about 1 answer in 50 itself: an extra `idle` task of priority 0, by a free `large` model that did not write the answer, under your task's own `providers`, `exclude_providers` and `data` rules. The judge sees the assignment and the answer and is told that a longer answer is not a better one.
+
+* Marks are kept apart from your score (`GET /models/performance`, `by_kind.<kind>.judged`: mean 0–1 and number) and do not count for `min_quality`.
+* From 10 marks per `kind` on they decide who goes first: a model's `fitness` is multiplied by its mark relative to the best marked model. Few marks count little, and an unmarked model counts as average. As before, this blocks nobody: when the better model is busy or out of quota, another one runs.
+* Answers with more than 60,000 characters of text around them are not marked. If no judge is free within a day, there is no mark.
 
 ## 8a. Sharing between clients
 

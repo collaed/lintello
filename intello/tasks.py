@@ -32,7 +32,7 @@ SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a m
 TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
                "providers", "exclude_providers", "models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
-               "cache", "replace", "upstream", "request"}
+               "cache", "replace", "upstream", "request", "judge"}
 WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
 UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
 PIN_GAP = 0.2            # a model does not become a group's model while one this much better is available
@@ -139,7 +139,7 @@ class TaskStore:
             self._add_columns(c, "tasks", {
                 "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
                 "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL",
-                "cache_key": "TEXT", "cache_keep": "INTEGER DEFAULT 0"})
+                "cache_key": "TEXT", "cache_keep": "INTEGER DEFAULT 0", "judge": "TEXT"})
             c.execute("CREATE INDEX IF NOT EXISTS tasks_pinned ON tasks(queued_at) WHERE status='queued' AND affinity='require'")
             self._add_columns(c, "http_cache", {"model": "TEXT", "keep": "INTEGER DEFAULT 0"})
             pins = c.execute("SELECT * FROM groups").fetchall()
@@ -470,7 +470,13 @@ class TaskStore:
             raise TaskError(422, "invalid_task", 'cache must be true, false or "keep"')
         if not http and cache and ref:
             raise TaskError(422, "invalid_task", "cache needs inline input.text: the text behind input.ref can change")
-        return {"cache": None if http else cache, "kind": str(body.get("kind") or "task"), "key": body.get("key"), "prompt": body["prompt"],
+        judge = body.get("judge")
+        if judge is not None:
+            s, crit = (judge.get("sample"), judge.get("criteria")) if isinstance(judge, dict) else (None, None)
+            if http or not isinstance(s, (int, float)) or isinstance(s, bool) or not 0 < s <= 1 or not isinstance(crit, (str, type(None))):
+                raise TaskError(422, "invalid_task", 'judge must be {"sample": more than 0 and at most 1, "criteria": optional text}')
+            judge = {"sample": s, "criteria": crit and crit[:2000]}
+        return {"judge": judge, "cache": None if http else cache, "kind": str(body.get("kind") or "task"), "key": body.get("key"), "prompt": body["prompt"],
                 "group": grp.strip() if grp else None, "affinity": "none" if http else aff, "affinity_wait_s": aw,
                 "min_quality": mq, "temperature": temp, "system": sysm or None,
                 "task_filters": self._parse_filters(body, "task"),
@@ -524,14 +530,14 @@ class TaskStore:
             c.execute("""INSERT INTO tasks (task_id, client_id, kind, key, status, priority, mode, prompt, input_text,
                 input_ref, needs, min_tier, context_tokens, max_cost_usd, max_attempts, output, callback, metadata,
                 payload_hash, not_before, expires_at, queued_at, filters, grp, affinity, affinity_wait_s, min_quality,
-                system, temperature, cache_key, cache_keep)
-                VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                system, temperature, cache_key, cache_keep, judge)
+                VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (tid, client["client_id"], t["kind"], t["key"], t["priority"], t["mode"], t["prompt"],
                        t["input_text"], t["input_ref"], json.dumps(t["needs"]), t["min_tier"], t["context_tokens"],
                        t["max_cost_usd"], t["max_attempts"], json.dumps(t["output"]), json.dumps(t["callback"]),
                        json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now,
                        json.dumps(t["filters"]), t["group"], t["affinity"], t["affinity_wait_s"], t["min_quality"],
-                       t["system"], t["temperature"], ck, int(t["cache"] == "keep")))
+                       t["system"], t["temperature"], ck, int(t["cache"] == "keep"), json.dumps(t["judge"]) if t["judge"] else None))
             if bad:
                 c.execute("UPDATE tasks SET excluded_models=? WHERE task_id=?", (json.dumps([bad]), tid))
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()

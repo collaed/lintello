@@ -29,6 +29,7 @@ OVERFLOW_MARGIN = 0.95
 HUNG_MIN_RUNS = 20
 LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
 SIZE_SPAN, SIZE_PRIOR = 1.3, 3   # fitness for one input size: runs within this factor, plus this many at the overall share
+JUDGED_MIN, JUDGED_PRIOR = 10, 5    # marks a kind needs before they count, and the weight of the average for each model
 FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
 
 
@@ -44,7 +45,7 @@ class Perf:
                 outcome TEXT NOT NULL, score REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
             have = {x["name"] for x in c.execute("PRAGMA table_info(runs)")}
-            for col, typ in (("chars", "INTEGER"), ("detail", "TEXT")):
+            for col, typ in (("chars", "INTEGER"), ("detail", "TEXT"), ("judged", "REAL")):
                 if col not in have:
                     c.execute(f"ALTER TABLE runs ADD COLUMN {col} {typ}")
             c.execute("CREATE TABLE IF NOT EXISTS headroom (model TEXT PRIMARY KEY, tokens INTEGER NOT NULL, ts REAL NOT NULL)")
@@ -85,13 +86,17 @@ class Perf:
     def task_runs(self, task_id: str) -> list:
         """Every call made for one task, oldest first."""
         with self._db() as c:
-            return [dict(r) for r in c.execute("""SELECT ts, model, outcome, input_tokens, output_tokens, latency_s, score, detail
+            return [dict(r) for r in c.execute("""SELECT ts, model, outcome, input_tokens, output_tokens, latency_s, score, judged, detail
                 FROM runs WHERE task_id=? ORDER BY id""", (task_id,))]
 
-    def feedback(self, task_id: str, score: float) -> int:
+    def judge(self, task_id: str, mark: float) -> int:
+        """The mark (0-1) of a strong model for the answer to this task (judge.py), kept apart from the client's score."""
+        return self.feedback(task_id, mark, "judged")
+
+    def feedback(self, task_id: str, score: float, column: str = "score") -> int:
         with self._db() as c:
             # the answer came from the last good run; earlier ones (maybe another model's) did not earn the score
-            n = c.execute("UPDATE runs SET score=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome IN ('ok','truncated'))",
+            n = c.execute(f"UPDATE runs SET {column}=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome IN ('ok','truncated'))",
                           (float(score), task_id)).rowcount
         self._cache.clear()
         self._fit.clear()
@@ -135,20 +140,24 @@ class Perf:
         """Per task kind: runs, success rate, mean client score, and latency and size of the usable answers."""
         out: dict = {}
         for r in self._rows(model):
-            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "empty": 0, "scores": [], "lat": [], "chars": []})
+            k = out.setdefault(r["kind"] or "-", {"runs": 0, "ok": 0, "cut": 0, "empty": 0, "scores": [], "marks": [], "lat": [], "chars": []})
             k["runs"] += 1
             k["ok"] += self._ok(r)
             k["cut"] += r["outcome"] == "truncated"
             k["empty"] += r["outcome"] == "empty"
             if r["score"] is not None:
                 k["scores"].append(r["score"])
+            if r["judged"] is not None:
+                k["marks"].append(r["judged"])
             if r["outcome"] in ("ok", "truncated"):
                 k["lat"] += [r["latency_s"]] if r["latency_s"] is not None else []
                 k["chars"] += [r["chars"]] if r["chars"] is not None else []
         at = lambda xs, f: round(sorted(xs)[min(len(xs) - 1, int(f * len(xs)))], 2) if xs else None
         return {k: {"runs": v["runs"], "success_rate": round(v["ok"] / v["runs"], 3), "truncated": v["cut"], "empty": v["empty"],
                     "avg_score": round(sum(v["scores"]) / len(v["scores"]), 2) if v["scores"] else None,
-                    "scored_runs": len(v["scores"]), "p50_latency_s": at(v["lat"], 0.5), "p95_latency_s": at(v["lat"], 0.95),
+                    "scored_runs": len(v["scores"]),
+                    **({"judged": {"mean": round(sum(v["marks"]) / len(v["marks"]), 2), "n": len(v["marks"])}} if v["marks"] else {}),
+                    "p50_latency_s": at(v["lat"], 0.5), "p95_latency_s": at(v["lat"], 0.95),
                     "p50_answer_chars": at(v["chars"], 0.5)} for k, v in out.items()}
 
     def quality(self, model: str, kind: str, min_samples: int = 5) -> dict | None:
@@ -161,8 +170,22 @@ class Perf:
         return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc),
                 "margin": round(statistics.stdev(sc) / len(sc) ** 0.5, 3)}
 
+    def _standing(self, c, model: str, kind: str, since: float) -> float:
+        """How the judge's marks place this model among those marked for the kind: 1 = the best. Few marks count little,
+        and a model without any counts as average."""
+        marks = {r[0]: (r[1], r[2]) for r in c.execute("SELECT model, COUNT(judged), SUM(judged) FROM runs WHERE kind=? AND ts>? "
+                                                       "AND judged IS NOT NULL GROUP BY model", (kind, since))}
+        n = sum(k for k, _ in marks.values())
+        if n < JUDGED_MIN:
+            return 1.0
+        mean = sum(s for _, s in marks.values()) / n
+        level = lambda m: (marks.get(m, (0, 0))[1] + JUDGED_PRIOR * mean) / (marks.get(m, (0, 0))[0] + JUDGED_PRIOR)
+        best = max(map(level, marks))
+        return min(1.0, level(model) / best) if best else 1.0
+
     def fitness(self, model: str, kind: str, min_samples: int = 5, tokens: int | None = None) -> float | None:
-        """One number for the choice of model: share of usable answers x mean client score for this task kind, or None
+        """One number for the choice of model: share of usable answers x mean client score x standing by the judge's marks
+        for this task kind, or None
         below min_samples answered runs. A model without enough scores counts at the kind's average score, so it is
         neither favoured nor penalised. A text cut off at max_tokens is usable only if the client scored it 0.5 or more. Provider outages (server, timeout) say nothing about quality and are left out.
         With `tokens` (the input size of a task) the share comes from runs of about that size, blended with SIZE_PRIOR runs
@@ -183,6 +206,7 @@ class Perf:
                                   "kind!='canary' AND outcome IN ('ok','truncated','invalid_output','empty')", (model, since)).fetchone()
                 n = 0 if ok else n
             share = ok / n if n >= min_samples else None
+            standing = self._standing(c, model, kind, since) if share else 1.0
             if share and step is not None:
                 size = 2 ** (step / 4)
                 near, good = c.execute(
@@ -190,7 +214,7 @@ class Perf:
                     "WHERE model=? AND kind=? AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty') "
                     "AND input_tokens BETWEEN ? AND ?", (model, kind, since, size / SIZE_SPAN, size * SIZE_SPAN)).fetchone()
                 share = (good + SIZE_PRIOR * share) / (near + SIZE_PRIOR)
-        val = None if share is None else share * (1.0 if score is None else score)
+        val = None if share is None else share * (1.0 if score is None else score) * standing
         self._fit[(model, kind, step)] = (self.clock(), val)
         return val
 

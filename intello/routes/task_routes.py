@@ -45,6 +45,7 @@ async def _json(request: Request):
 @router.post("/tasks", status_code=202)
 async def submit(request: Request):
     status, body = _store().submit(_client(request), await _json(request))
+    state["worker"].wake.set()
     return JSONResponse(body, status_code=status)
 
 
@@ -78,7 +79,9 @@ async def submit_batch(request: Request):
     items = (await _json(request)).get("tasks")
     if not isinstance(items, list):
         raise TaskError(422, "invalid_task", "body must be {\"tasks\": [...]}")
-    return {"results": _store().submit_batch(_client(request), items)}
+    out = _store().submit_batch(_client(request), items)
+    state["worker"].wake.set()
+    return {"results": out}
 
 
 @router.get("/tasks/events")

@@ -27,6 +27,7 @@ from .quota import parse_duration
 from .tasks import BACKOFF_S
 
 TICK_S = float(os.environ.get("INTELLO_TASK_TICK", "2"))
+WAKE_GAP_S = 0.2                 # at most five passes a second
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
@@ -131,6 +132,7 @@ class Worker:
         self.busy: dict[str, int] = {}
         self.headroom: dict[str, int] = perf.headroom() if perf else {}      # model -> extra max_tokens, learned from empty or starved answers
         self._tasks: set = set()
+        self.wake = asyncio.Event()     # a new task or a free slot: do not wait for the next pass
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
         store.slot_free = self.slot_free
@@ -146,11 +148,21 @@ class Worker:
                                   cand.model.model_id, messages, max_tokens, defaults,
                                   timeout=self._time_limit(cand, max_tokens))
 
-    def _time_limit(self, cand, max_tokens: int) -> float:
+    def _time_limit(self, cand, max_tokens: int, mode: str = "idle") -> float:
         full = max(120, max_tokens / 20)                 # the slowest useful models write 20 to 30 tokens a second
         if not self.perf or self.gate.pacer.state(cand.key).get("failures_in_a_row"):       # after a failure it may just be slow
             return full
-        return min(full, self.perf.hung_after(cand.model.name, max_tokens) or full)
+        return min(full, self.perf.hung_after(cand.model.name, max_tokens, mode == "interactive") or full)
+
+    async def _call(self, cand, messages, max_tokens, mode, **extra):
+        call = self.caller(cand, messages, max_tokens, **extra)
+        if mode != "interactive":
+            return await call
+        limit = self._time_limit(cand, max_tokens, mode)
+        try:
+            return await asyncio.wait_for(call, limit)
+        except asyncio.TimeoutError:
+            raise llmcall.ProviderError("network", 0, f"no answer in {limit:.0f} s")
 
     async def _default_fetch(self, url: str) -> str:
         netsafe.check_url(url, **self._resolve)
@@ -273,7 +285,7 @@ class Worker:
                     extra["json_mode"] = True
                 cap = min(out["max_tokens"] + max(room, self.headroom.get(cand.model.name, 0)) + more,
                           max(out["max_tokens"], cand.model.max_output_tokens))
-                res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]), cap, **extra)
+                res = await self._call(cand, build_messages(row["prompt"], text, out, strict, row["system"]), cap, mode, **extra)
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers,
                                  out_tokens=res.output_tokens or None)
@@ -429,6 +441,7 @@ class Worker:
                 await self.run_task(row, cand)
             finally:
                 self.busy[a] -= 1
+                self.wake.set()
         t = asyncio.create_task(go())
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
@@ -606,7 +619,12 @@ class Worker:
                     last_purge = time.time()
             except Exception:
                 log.warning("worker pass failed", exc_info=True)
-            await asyncio.sleep(TICK_S)
+            try:
+                await asyncio.wait_for(self.wake.wait(), TICK_S)
+                await asyncio.sleep(WAKE_GAP_S)
+            except asyncio.TimeoutError:
+                pass
+            self.wake.clear()
 
     def paused(self) -> bool:
         return self.store.clock() < self._paused_until

@@ -1711,3 +1711,61 @@ def test_a_task_whose_call_hung_is_tried_again_at_once():
     r = e.store.row(t["task_id"])
     assert r["status"] == "queued" and calls == ["small", "small"]      # the second hang waits and leaves the model alone
     assert r["retry_at"] > T0 and json.loads(r["excluded_models"]) == ["small"]
+
+
+def test_the_scheduler_reacts_at_once_to_a_new_task_and_a_freed_slot(monkeypatch):
+    """Measured: 1.6 s of a 3.2 s interactive answer was waiting for the next scheduler pass."""
+    import asyncio
+    import time
+    from fastapi import FastAPI
+    from intello import taskworker
+    from httpx import ASGITransport, AsyncClient
+    from intello.routes import task_routes
+    monkeypatch.setattr(taskworker, "TICK_S", 30)
+    e = env3()
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf)
+
+    async def go():
+        loop = asyncio.create_task(e.worker.run_forever())
+        await asyncio.sleep(0.1)                                        # the first pass is over, the next one is 30 s away
+        t0 = time.monotonic()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t", headers={"X-Intello-Client": "a"}) as c:
+            for i in range(3):                                          # one account: the second needs the slot of the first
+                r = await c.post("/api/v1/tasks", json={"kind": "k", "prompt": f"p{i}", "mode": "interactive", "models": ["small"]})
+                assert r.status_code == 202, r.text
+
+        def done():
+            with e.store._db() as db:
+                return db.execute("SELECT COUNT(*) FROM tasks WHERE status='done'").fetchone()[0]
+        while done() < 3 and time.monotonic() - t0 < 5:
+            await asyncio.sleep(0.02)
+        loop.cancel()
+        return done(), time.monotonic() - t0
+    n, took = e.run(go())
+    assert n == 3 and took < 3
+
+
+def test_an_interactive_call_gives_up_on_a_hang_sooner(monkeypatch):
+    """Measured: one of 15 interactive answers took 44 s because its first call hung. Somebody is waiting for it."""
+    import asyncio
+    e = env3()
+    for i in range(20):
+        e.perf.record("small", 100, "ok", 2.0, 300, f"s{i}", "write")
+    assert e.worker._time_limit(cand(e, "small"), 1000) == 30
+    assert e.worker._time_limit(cand(e, "small"), 1000, "interactive") == 10
+    assert e.worker._time_limit(cand(e, "big"), 1000, "interactive") == 120        # not known: the full time
+    monkeypatch.setattr(e.worker, "_time_limit", lambda *a: 0.05)
+    calls = []
+
+    async def caller(c, messages, max_tokens, **kw):
+        calls.append(c.model.name)
+        if len(calls) == 1:
+            await asyncio.sleep(5)
+        return llmcall.CallResult("An answer.", 50, 10, {})
+    e.worker.caller = caller
+    _, t = e.submit(mode="interactive")
+    e.run(e.cycle())
+    assert e.store.row(t["task_id"])["status"] == "queued"
+    e.run(e.cycle())
+    assert e.store.row(t["task_id"])["status"] == "done" and len(calls) == 2

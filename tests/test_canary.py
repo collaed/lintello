@@ -62,6 +62,16 @@ def test_two_wrong_answers_block_a_model_one_does_not_and_a_pass_restores_it():
     assert e.store.canary.blocked(small) is None
 
 
+def test_a_task_that_names_only_blocked_models_is_told_so():
+    e = make({"small": llmcall.classify(404, "model is no longer available", {})})
+    canaries(e)
+    _, t = e.submit(models=["small"])
+    x = e.store.explain(e.client["client_id"], t["task_id"])
+    assert "a1/small (canary_failed)" in x["summary"]
+    v = e.store.validate(e.client, {"kind": "k", "prompt": "x", "models": ["small"]})
+    assert "a1/small (canary_failed)" in v["summary"]
+
+
 def test_a_retired_model_is_blocked_at_once_and_stays_blocked_after_its_hold():
     e = make({"small": llmcall.classify(404, "model is no longer available", {})})
     canaries(e)

@@ -605,6 +605,7 @@ class TaskStore:
             if d.wait_until and (soonest is None or d.wait_until < soonest):
                 soonest = d.wait_until
         free = [r for r in rows if r["can_run_now"]]
+        held = [f"{c.key} ({why})" for c in capable if (why := self.canary and self.canary.blocked(c))]
         eff = {k: t[k] for k in ("kind", "key", "needs", "min_tier", "context_tokens", "priority", "mode",
                                  "max_attempts", "max_cost_usd", "not_before", "expires_at")}
         eff["not_before"], eff["expires_at"] = iso(eff["not_before"]), iso(eff["expires_at"])
@@ -614,6 +615,8 @@ class TaskStore:
                 "capable_models": sorted({c.model.name for c in capable}), "candidates": rows,
                 "removed_by_filters": self._removed_list(every, t["filters"]),
                 "summary": (f"{len(free)} candidate(s) have a free slot now" if free else
+                            f"every model this task may use has not passed its last check, so none is used until it does: {', '.join(held)}"
+                            if len(held) == len(rows) else
                             f"no free slot yet; earliest {iso(soonest)}" if soonest else "no free slot and no known refill time")}
 
     def submit_batch(self, client: dict, items: list) -> list:
@@ -1189,12 +1192,14 @@ class TaskStore:
         if r["status"] != "queued":
             return {"task_id": task_id, "status": r["status"], "summary": f"task is {r['status']}", "candidates": [],
                     "removed": [], "runs": self.runs(task_id)}
-        soonest, rows, removed = None, [], []
+        soonest, rows, removed, held = None, [], [], []
         for cand in self.reg.candidates(self.env):
             why = self.removed_reason(r, cand)
             if why:
                 if why != "not_capable":
                     removed.append({"candidate": cand.key, "provider": cand.model.provider, "reason": why})
+                    if why in ("canary_failed", "probation"):
+                        held.append(f"{cand.key} ({why})")
                 continue
             d = self.gate.check(cand, r["context_tokens"], self.gate_modes(r, cand, now)[0], now)
             waits = d.allowed and self._prefer_waits(r, cand, now)
@@ -1225,6 +1230,8 @@ class TaskStore:
             out["summary"] = "a slot is free; the worker will pick it up on its next pass (or higher-priority tasks go first)"
         elif soonest:
             out["summary"] = f"no eligible model has a free slot until {iso(soonest)}"
+        elif held and not rows:
+            out["summary"] = f"every model this task may use has not passed its last check, so none is used until it does: {', '.join(held)}"
         else:
             out["summary"] = "no eligible model has a free slot and none has a known refill time"
         pin = self._pin(r)

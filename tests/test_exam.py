@@ -103,6 +103,15 @@ def test_a_paper_that_found_no_quota_is_not_marked():
     assert e.exam.st["model"] != name
 
 
+def test_a_model_without_idle_budget_is_not_examined_now():
+    e = with_exam()
+    for c in e.reg.candidates(e.gate.env):
+        if c.model.name != "mid":
+            e.gate.hold(c, e.t[0] + 86400)
+    e.exam.tick()
+    assert e.exam.st["model"] == "mid"
+
+
 def test_a_model_becomes_large_only_when_it_does_as_well_as_the_chosen_large_ones():
     e = with_exam()
     runs(e, "vega-70b", 25)

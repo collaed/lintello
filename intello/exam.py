@@ -14,6 +14,7 @@ from .tasks import TaskError, iso
 
 CLIENT, KIND = "custodian", "exam"
 PAPERS, REFRESH_S, SKIP_S = 3, 30 * 86400, 86400
+TOKENS = 6000                # what a paper may take
 GAP_S = 900                  # between papers: a paper can hold a slot for minutes
 NAMES = "Ana Bo Cy Dee Eli Fay Gus Hal".split()
 THINGS = ["key", "map", "coin", "ring", "lamp", "book"]
@@ -158,7 +159,8 @@ class Examiner:
     def _next(self, now: float) -> str | None:
         reg, due = self.cu.reg, []
         for name in {c.model.name for c in reg.candidates(self.cu.gate.env)
-                     if c.model.kind == "llm" and not c.model.paid and not self.cu.canary.blocked(c)}:
+                     if c.model.kind == "llm" and not c.model.paid and not self.cu.canary.blocked(c)
+                     and self.cu.gate.check(c, TOKENS, "idle", now).allowed}:
             m = self.st["marks"].get(name, [])
             if now - self.st["skip"].get(name, 0) >= SKIP_S and (len(m) < PAPERS or now - m[-1]["at"] >= REFRESH_S):
                 due.append((len(m) >= PAPERS, len(m), reg.models[name].tier != "large", name))

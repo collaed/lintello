@@ -1434,7 +1434,10 @@
    "probation": true,
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
-   "context_window": 524288
+   "context_window": 524288,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   }
  },
  "upstreams": {

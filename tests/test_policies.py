@@ -1786,3 +1786,33 @@ def test_an_interactive_call_gives_up_on_a_hang_sooner(monkeypatch):
     assert e.store.row(t["task_id"])["status"] == "queued"
     e.run(e.cycle())
     assert e.store.row(t["task_id"])["status"] == "done" and len(calls) == 2
+
+
+def test_refusals_in_a_row_do_not_slow_the_learned_pace_further(tmp_path):
+    from intello import pacer
+    p = pacer.Pacer(str(tmp_path / "p.db"), clock=lambda: 0, rng=lambda: 0)
+    now = 1000.0
+    p.failure("k", [now - 10 * i for i in range(5, 0, -1)], None, "429", now)
+    safe = p.state("k", now)["safe_interval_s"]
+    assert round(safe, 1) == round(10 / 0.85, 1)
+    for _ in range(4):                                   # still refused at the first call after each pause: no new evidence
+        now = p.state("k", now)["cooldown_until"] + 1
+        p.failure("k", [now], None, "429", now)
+    assert p.state("k", now)["safe_interval_s"] == safe
+    now = p.state("k", now)["cooldown_until"] + 1
+    p.success("k", now)
+    now += 30
+    p.failure("k", [now - 30, now], None, "429", now)    # it worked, then failed at the slower pace: that is evidence
+    assert p.state("k", now)["safe_interval_s"] > safe
+
+
+def test_the_pace_never_drops_below_one_call_an_hour(tmp_path):
+    from intello import pacer
+    p = pacer.Pacer(str(tmp_path / "p.db"), clock=lambda: 0, rng=lambda: 0)
+    now = 1000.0
+    for _ in range(30):
+        p.failure("k", [now - 50, now], None, "429", now)
+        now = p.state("k", now)["cooldown_until"] + 1
+        p.success("k", now)
+        now += 60
+    assert p.state("k", now)["current_interval_s"] <= 3600

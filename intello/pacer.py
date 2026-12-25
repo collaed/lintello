@@ -107,10 +107,11 @@ class Pacer:
                 return now
             fails = (r["fails"] if r else 0) + 1
             # the pace that just failed: what we measured, or the ramped pace we were holding, whichever was slower
-            held = r["interval"] if r and r["cap_interval"] and now >= r["cooldown_until"] else 0
+            # (refused again at the first call after a pause: the block still stands, which says nothing about our pace)
+            held = r["interval"] if r and r["cap_interval"] and now >= r["cooldown_until"] and not r["in_a_row"] else 0
             failed_at = max(observed or 0, held or 0) or None
             prev_cap = r["cap_interval"] if r and r["cap_interval"] else None
-            cap = max(failed_at / BETA if failed_at else 0, prev_cap or 0) or None
+            cap = min(max(failed_at / BETA if failed_at else 0, prev_cap or 0), BACKOFF_MAX_S / SLOW_START) or None
             in_a_row = (r["in_a_row"] if r else 0) + 1
             back = lambda n: min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** min(n - 1, 20)) * (1 + 0.1 * self.rng())
             if retry_after:             # trusted once; if the first call after it fails too, it was wrong ("retry in 1 s", for hours)

@@ -45,7 +45,7 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
                    system: str | None = None) -> list:
     user = prompt if not input_text else f"{prompt}\n\n---\n{input_text}"
     if output["format"] == "json":
-        user += "\n\nReturn ONLY a single valid JSON value. No markdown fences, no commentary."
+        user += "\n\nReturn ONLY a single valid JSON value. No markdown fences, no commentary, no line breaks or indentation."
         if output.get("schema"):
             user += f"\nIt must validate against this JSON Schema:\n{json.dumps(output['schema'])}"
         if strict:

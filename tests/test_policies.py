@@ -1450,3 +1450,10 @@ def test_the_interactive_reserve_of_a_fixed_window_shrinks_towards_the_reset():
     f = lambda h: capacity.forecast(e.store, e.gate, e.perf, h * 3600, 1500, e.t[0], mode="normal")["by_model"]["small"]["calls"]
     assert f(5) == 0 and f(6.5) == 80                                    # nothing beyond the reserve now; then the new day less its reserve
     assert e.gate.check(small, 10, "interactive").allowed
+
+
+def test_json_is_asked_for_without_indentation():
+    """An indented answer spent a sixth of its tokens on whitespace and was cut off at the limit."""
+    from intello.taskworker import build_messages
+    ask = lambda f: build_messages("p", None, {"format": f, "max_tokens": 10})[1]["content"]
+    assert "no line breaks or indentation" in ask("json") and "indentation" not in ask("text")

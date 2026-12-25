@@ -1869,3 +1869,27 @@ def test_ping_says_so_when_the_worker_no_longer_completes_a_pass(monkeypatch):
     before, after = e.run(go())
     assert before["ok"] is True and "problem" not in before
     assert after["ok"] is False and "no complete worker pass" in after["problem"]
+
+
+def test_a_server_error_of_a_model_pauses_it_but_teaches_no_slower_pace():
+    """'High demand' comes at any pace of ours: only a refusal (429) says that we asked too much."""
+    e = env3()
+    small = cand(e, "small")
+    state = lambda: e.gate.pacer.state(small.key)
+
+    def calls_then(reason):
+        for _ in range(4):
+            e.gate.record(small, 100, "idle")
+            e.t[0] += 5
+        e.gate.failed(small, None, reason)
+    calls_then("HTTP 503")
+    assert state()["state"] == "cooling" and state()["safe_interval_s"] is None
+    e.t[0] = state()["cooldown_until"] + 1
+    e.gate.succeeded(small)
+    calls_then("429")
+    learned = state()["safe_interval_s"]
+    assert learned
+    e.t[0] = state()["cooldown_until"] + 1
+    e.gate.succeeded(small)
+    calls_then("HTTP 503")
+    assert state()["safe_interval_s"] == learned and state()["state"] == "cooling"

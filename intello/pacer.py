@@ -92,8 +92,10 @@ class Pacer:
                 "reason": r["reason"]}
 
     # ---- learning -------------------------------------------------------
-    def failure(self, key: str, recent_calls: list, retry_after: float | None = None, reason: str = "429", now=None):
-        """`recent_calls`: timestamps of our recent calls to this target (newest last). Returns cooldown end."""
+    def failure(self, key: str, recent_calls: list, retry_after: float | None = None, reason: str = "429", now=None,
+                pace: bool = True):
+        """`recent_calls`: timestamps of our recent calls to this target (newest last). `pace`: our pace may be the cause;
+        if not, a pace learned earlier stays as it is. Returns cooldown end."""
         now = self.clock() if now is None else now
         calls = [t for t in recent_calls if now - RATE_WINDOW_S < t <= now]
         # With fewer than two recent calls there is no evidence that our pace was the problem (an outage or an
@@ -108,7 +110,7 @@ class Pacer:
             fails = (r["fails"] if r else 0) + 1
             # the pace that just failed: what we measured, or the ramped pace we were holding, whichever was slower
             # (refused again at the first call after a pause: the block still stands, which says nothing about our pace)
-            held = r["interval"] if r and r["cap_interval"] and now >= r["cooldown_until"] and not r["in_a_row"] else 0
+            held = r["interval"] if pace and r and r["cap_interval"] and now >= r["cooldown_until"] and not r["in_a_row"] else 0
             failed_at = max(observed or 0, held or 0) or None
             prev_cap = r["cap_interval"] if r and r["cap_interval"] else None
             cap = min(max(failed_at / BETA if failed_at else 0, prev_cap or 0), BACKOFF_MAX_S / SLOW_START) or None

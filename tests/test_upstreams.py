@@ -218,3 +218,13 @@ def test_timeout_and_several_path_prefixes_come_from_the_registry():
     ask(e, path="/b/1")
     with pytest.raises(tasks.TaskError):
         ask(e, path="/c")
+
+
+def test_a_server_error_of_a_plain_api_still_teaches_a_slower_pace():
+    e = make(lambda r: httpx.Response(200, json={}), lib={})
+    lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))
+    for _ in range(4):
+        e.gate.record(lib, 0, "idle")
+        e.t[0] += 5
+    e.gate.failed(lib, None, "HTTP 503")
+    assert e.gate.pacer.state(lib.key)["safe_interval_s"]

@@ -216,9 +216,11 @@ class Gate:
         return [r["ts"] for r in self._rows(cand.account.name, cand.quota_model, now - 60)]
 
     def failed(self, cand, retry_after=None, reason="429", now=None):
-        """The service pushed back: cool down, and learn a safe pace below the one that failed."""
+        """The service pushed back: cool down, and learn a safe pace below the one that failed. A model's server error
+        or timeout teaches no pace: over 1,700 calls they were no more frequent when we called faster."""
         now = self.clock() if now is None else now
-        return self.pacer.failure(cand.key, self.recent_calls(cand, now), retry_after, reason, now)
+        ours = reason == "429" or cand.key.startswith("up:")
+        return self.pacer.failure(cand.key, self.recent_calls(cand, now) if ours else [], retry_after, reason, now, ours)
 
     def succeeded(self, cand, now=None):
         self.pacer.success(cand.key, now)

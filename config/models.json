@@ -687,7 +687,8 @@
     "vision"
    ],
    "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
+   "cost_per_1k_output": 0,
+   "json_mode": true
   },
   "command-a": {
    "provider": "cohere",
@@ -861,7 +862,8 @@
     "chat_template_kwargs": {
      "enable_thinking": false
     }
-   }
+   },
+   "json_mode": true
   },
   "llama-3.3-70b@cf": {
    "provider": "cloudflare",
@@ -1222,7 +1224,8 @@
    "cost_per_1k_output": 0,
    "request_defaults": {
     "reasoning_budget": 1000
-   }
+   },
+   "json_mode": true
   },
   "nemotron-3.5-lightning@nv": {
    "provider": "nvidia",
@@ -1269,7 +1272,8 @@
    "cost_per_1k_output": 0,
    "request_defaults": {
     "reasoning_budget": 1000
-   }
+   },
+   "json_mode": true
   },
   "qwen4-35b-a3b@nv": {
    "provider": "nvidia",
@@ -1292,7 +1296,8 @@
    "cost_per_1k_output": 0,
    "request_defaults": {
     "reasoning_effort": "none"
-   }
+   },
+   "json_mode": true
   },
   "inkling-2-small@nv": {
    "provider": "nvidia",

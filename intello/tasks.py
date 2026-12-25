@@ -500,7 +500,7 @@ class TaskStore:
                               (client["client_id"], now - 86400)).fetchone()["n"]
                 if n >= client["daily_cap"]:
                     raise TaskError(429, "client_cap", f"daily cap of {client['daily_cap']} tasks reached")
-            old = None
+            old, bad = None, None
             if t["key"] is not None:
                 old = c.execute("SELECT * FROM tasks WHERE client_id=? AND kind=? AND key=?",
                                 (client["client_id"], t["kind"], t["key"])).fetchone()
@@ -513,6 +513,9 @@ class TaskStore:
                 if old["status"] in ("running",):
                     raise TaskError(409, "task_running", "cannot replace a running task")
                 c.execute("DELETE FROM tasks WHERE task_id=?", (old["task_id"],))
+                score = next((x["score"] for x in reversed(self.perf.task_runs(old["task_id"])) if x["score"] is not None), None) if self.perf else None
+                if score is not None and score < 0.5 and t["affinity"] != "require" and any(x.model.name != old["model_used"] for x in left):
+                    bad = old["model_used"]            # the client rejected this model's answer: another one tries
             tid = "tsk_" + uuid.uuid4().hex[:20]
             ck = self._model_cache_key(t) if t["cache"] else None
             c.execute("""INSERT INTO tasks (task_id, client_id, kind, key, status, priority, mode, prompt, input_text,
@@ -526,6 +529,8 @@ class TaskStore:
                        json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now,
                        json.dumps(t["filters"]), t["group"], t["affinity"], t["affinity_wait_s"], t["min_quality"],
                        t["system"], t["temperature"], ck, int(t["cache"] == "keep")))
+            if bad:
+                c.execute("UPDATE tasks SET excluded_models=? WHERE task_id=?", (json.dumps([bad]), tid))
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
             self._event(c, row, now)
             hit = c.execute("SELECT * FROM http_cache WHERE client_id=? AND h=? AND expires_at>?",

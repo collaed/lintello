@@ -1385,3 +1385,42 @@ def test_every_failed_call_says_what_was_wrong():
     runs = e.store.explain(e.client["client_id"], t["task_id"])["runs"]
     assert [r["outcome"] for r in runs] == ["invalid_output", "server", "ok"]
     assert "not valid JSON" in runs[0]["detail"] and "upstream broke" in runs[1]["detail"] and runs[2]["detail"] is None
+
+
+def test_json_mode_is_used_for_objects_only_and_on_the_retry_of_a_broken_object():
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["json_mode"] = True
+    seen, answers = [], []
+
+    async def caller(c, messages, max_tokens, **kw):
+        seen.append((c.model.name, kw.get("json_mode", False)))
+        return llmcall.CallResult(answers.pop(0), 10, 5, {})
+
+    def run(key, output, *texts):
+        seen.clear()
+        answers[:] = texts
+        e = Env(env=ENV3, reg=r, caller=caller)
+        _, t = e.submit(key=key, mode="interactive", models=["small"], output={"format": "json", "max_tokens": 50, **output})
+        e.run(e.cycle())
+        return view(e, t)["status"], [m for _, m in seen]
+    assert run("a", {"schema": {"type": "object"}}, '{"a": 1}') == ("done", [True])
+    assert run("b", {}, 'Looking at this, I need to {"a": 1,, }', '{"a": 1}') == ("done", [False, True])
+    assert run("c", {}, 'Here: [1,, 2]', '[1, 2]') == ("done", [False, False])          # json mode cannot return a list
+    assert run("d", {"schema": {"type": "array"}}, '[1]') == ("done", [False])
+
+
+def test_the_replacement_of_an_answer_scored_as_bad_goes_to_another_model():
+    e = env3()
+    cid = e.client["client_id"]
+
+    def again(score, **kw):
+        _, t = e.submit(key="k", mode="interactive", replace=True, **kw)
+        e.run(e.cycle())
+        first = e.store.row(t["task_id"])["model_used"]
+        e.perf.feedback(t["task_id"], score)
+        _, t = e.submit(key="k", mode="interactive", replace=True, **kw)
+        return first, json.loads(e.store.row(t["task_id"])["excluded_models"])
+    first, ex = again(0.3)
+    assert ex == [first]
+    assert again(0.9)[1] == []                                                  # a good answer replaced: any model
+    assert again(0.3, models=["small"])[1] == []                                # no other model is allowed: the same one again

@@ -71,6 +71,12 @@ def _embedded_json(t: str):
     return val if (end - start) * 2 > len(t) else None
 
 
+def _starts_object(text: str) -> bool:
+    """The JSON in a rejected answer was meant to be an object, not a list."""
+    m = re.search(r"[\[{]", strip_reasoning(text))
+    return bool(m) and m.group() == "{"
+
+
 def parse_output(text: str, output: dict):
     """(ok, result dict or error message)."""
     text = strip_reasoning(text)
@@ -129,8 +135,9 @@ class Worker:
         self._probing = False
 
     # ---- provider call -------------------------------------------------
-    async def _default_caller(self, cand, messages, max_tokens, temperature=None):
-        defaults = dict(cand.model.request_defaults, **({} if temperature is None else {"temperature": temperature}))
+    async def _default_caller(self, cand, messages, max_tokens, temperature=None, json_mode=False):
+        defaults = dict(cand.model.request_defaults, **({} if temperature is None else {"temperature": temperature}),
+                        **({"response_format": {"type": "json_object"}} if json_mode else {}))
         return await llmcall.chat(self.reg.base_url(cand.model.provider, self.env), cand.account.api_key(self.env),
                                   cand.model.model_id, messages, max_tokens, defaults,
                                   timeout=max(120, max_tokens / 20))        # the slowest useful models write 20 to 30 tokens a second
@@ -251,6 +258,9 @@ class Worker:
             for strict in (False, True):
                 t0 = time.monotonic()
                 extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
+                if cand.model.json_mode and out["format"] == "json" and (
+                        (out.get("schema") or {}).get("type") == "object" or (res and not out.get("schema") and _starts_object(res.content))):
+                    extra["json_mode"] = True
                 cap = min(out["max_tokens"] + max(room, self.headroom.get(cand.model.name, 0)) + more,
                           max(out["max_tokens"], cand.model.max_output_tokens))
                 res = await self.caller(cand, build_messages(row["prompt"], text, out, strict, row["system"]), cap, **extra)

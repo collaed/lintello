@@ -74,6 +74,7 @@ class Model:
     cost_in: float
     cost_out: float
     kind: str = "llm"       # llm | http (an upstream API behind the same quota gate)
+    json_mode: bool = False  # accepts response_format json_object (tested by hand; it can only return an object)
     probation: bool = False  # not matched to real tasks until a canary run has passed
 
     @property
@@ -280,7 +281,7 @@ def load(path: str = None) -> Registry:
                           int(m.get("max_output_tokens") or 4096), frozenset(feats), tuple(m["accounts"]),
                           tuple(Rule.parse(r) for r in m.get("limits", [])), {**raw["providers"][m["provider"]].get("request_defaults", {}), **m.get("request_defaults", {})},
                           float(m.get("cost_per_1k_input", 0)), float(m.get("cost_per_1k_output", 0)),
-                          probation=bool(m.get("probation", False)))
+                          json_mode=bool(m.get("json_mode", False)), probation=bool(m.get("probation", False)))
     upstreams = {}
     for n, u in raw.get("upstreams", {}).items():
         acct = Account(f"up:{n}", "http", tuple(u.get("auth", {}).get("env", [])),

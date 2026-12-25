@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -31,6 +31,7 @@ from .pacer import Pacer
 from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
+STATED_DAYS = 7       # a daily limit read from a refusal replaces the declared one this long, then the declared one is tried again
 IDLE_SPARE = 0.1      # idle leaves this much more than the reserve and the demand seen
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
@@ -125,6 +126,9 @@ class Gate:
             c.execute("""CREATE TABLE IF NOT EXISTS holds (
                 account TEXT NOT NULL, model TEXT NOT NULL, until REAL NOT NULL, reason TEXT,
                 PRIMARY KEY (account, model))""")
+            c.execute("""CREATE TABLE IF NOT EXISTS stated_limits (account TEXT NOT NULL, model TEXT NOT NULL,
+                per_day REAL NOT NULL, ts REAL NOT NULL, PRIMARY KEY (account, model))""")
+            self._stated = {(r["account"], r["model"]): (r["per_day"], r["ts"]) for r in c.execute("SELECT * FROM stated_limits")}
             c.execute("CREATE TABLE IF NOT EXISTS probes (account TEXT PRIMARY KEY, ts REAL NOT NULL)")
             c.execute("""CREATE TABLE IF NOT EXISTS obs (
                 account TEXT NOT NULL, model TEXT NOT NULL, remaining_requests REAL, remaining_tokens REAL,
@@ -166,6 +170,18 @@ class Gate:
             c.execute("""INSERT INTO holds VALUES (?,?,?,?) ON CONFLICT(account, model)
                 DO UPDATE SET until=excluded.until, reason=excluded.reason""",
                       (cand.account.name, model, until, reason))
+
+    def refused(self, cand, e, now=None):
+        """A 429. If it says that the daily limit is reached, remember that limit and wait for the reset: our pace was not
+        the cause. Anything else is a matter of pace."""
+        now = self.clock() if now is None else now
+        if e.daily_limit:
+            self._stated[(cand.account.name, cand.model.name)] = (e.daily_limit, now)
+            with self._db() as c:
+                c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.model.name, e.daily_limit, now))
+        else:
+            self.failed(cand, e.retry_after, "429", now)
+        self.hold(cand, now + (e.retry_after or 60), "429")
 
     def release(self, account: str, model: str | None = None) -> int:
         """Operator override: lift the holds of an account (e.g. credit was topped up), or of one of its models."""
@@ -215,7 +231,10 @@ class Gate:
     # ---- rule evaluation -----------------------------------------------
     def _rules(self, cand):
         """(rule, model_scope) pairs; model_scope None = whole account."""
-        rs = [(r, cand.model.name) for r in cand.model.rules] + [(r, None) for r in cand.account.rules]
+        amount, ts = self._stated.get((cand.account.name, cand.model.name), (0, 0))
+        stated = amount if self.clock() - ts < STATED_DAYS * 86400 else 0
+        rs = [(replace(r, amount=stated) if stated and r.unit == "requests" and r.window_s == 86400 else r, cand.model.name)
+              for r in cand.model.rules] + [(r, None) for r in cand.account.rules]
         if not rs:
             from .registry import Rule
             rs = [(Rule.parse(self.reg.defaults.get("unknown_limit",

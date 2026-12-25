@@ -292,11 +292,10 @@ class Worker:
             if e.kind in ("context_overflow", "too_large", "server", "network"):
                 self._perf(cand, row, est, {"context_overflow": "overflow", "too_large": "overflow", "server": "server",
                                             "network": "timeout"}[e.kind], None, 0)
-            if e.kind in ("rate_limit", "server", "network"):
-                self.gate.failed(cand, e.retry_after if e.kind == "rate_limit" else None,
-                                 {"rate_limit": "429", "server": f"HTTP {e.status}", "network": "timeout"}[e.kind])
+            if e.kind in ("server", "network"):
+                self.gate.failed(cand, None, {"server": f"HTTP {e.status}", "network": "timeout"}[e.kind])
             if e.kind == "rate_limit":
-                self.gate.hold(cand, now() + (e.retry_after or 60), "429")
+                self.gate.refused(cand, e)
                 s.retry_later(tid, 0, count_attempt=False)
             elif e.status in (503, 529) and row["mode"] != "interactive":   # overloaded: the model cools down, the task waits
                 s.retry_later(tid, 0, count_attempt=False)
@@ -490,7 +489,7 @@ class Worker:
                 if e.headers:
                     self.gate.observe(cand, e.headers)
                 if e.kind == "rate_limit":
-                    self.gate.hold(cand, now + (e.retry_after or 60), "429")
+                    self.gate.refused(cand, e)
                 elif e.kind == "auth":   # bad key or no credit (401/402/403): park the whole account
                     self._park_account(cand, e)
 
@@ -521,8 +520,7 @@ class Worker:
             if e.headers:
                 self.gate.observe(cand, e.headers)
             if e.kind == "rate_limit":              # says nothing about the model: cool down and try again later
-                self.gate.hold(cand, now + (e.retry_after or 60), "429")
-                self.gate.failed(cand, e.retry_after, "429")
+                self.gate.refused(cand, e)
                 return
             if e.kind == "auth":
                 self._park_account(cand, e)

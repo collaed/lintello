@@ -1287,3 +1287,41 @@ def test_a_long_poll_ends_at_once_when_a_restart_is_near():
     t = time.time()
     r = TestClient(app).get("/api/v1/tasks/events?wait=30", headers={"X-Intello-Client": "a"})
     assert r.status_code == 200 and r.json()["events"] == [] and time.time() - t < 3
+
+
+# ---- a daily limit the provider states itself -------------------------------
+G429 = '''[{"error": {"code": 429, "message": "You exceeded your current quota. limit: 20, model: gemini", "status": "RESOURCE_EXHAUSTED",
+ "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "x/generate_content_free_tier_requests",
+ "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaDimensions": {"model": "m", "location": "global"}, "quotaValue": "20"}]},
+ {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "13982s"}]}}]'''
+
+
+def test_a_refusal_that_states_the_daily_limit_is_read():
+    x = llmcall.classify(429, G429, {})
+    assert (x.kind, x.retry_after, x.daily_limit) == ("rate_limit", 13982, 20)
+    minute = G429.replace("PerDay", "PerMinute").replace("13982s", "31.5s")
+    y = llmcall.classify(429, minute, {})
+    assert (y.kind, y.retry_after, y.daily_limit) == ("rate_limit", 31.5, None)
+    assert llmcall.classify(429, "slow down", {"retry-after": "5"}).retry_after == 5
+    assert llmcall.classify(429, G429.replace("limit: 20", "limit: 0"), {}).kind == "no_quota"
+
+
+def test_a_stated_daily_limit_replaces_the_declared_one_and_is_no_pacing_failure():
+    async def caller(c, messages, max_tokens):
+        if c.model.name == "small":
+            raise llmcall.classify(429, G429, {})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = env3(caller=caller)
+    _, t = e.submit(mode="interactive")
+    e.run(e.cycle())
+    e.run(e.cycle())
+    small = cand(e, "small")
+    assert e.store.row(t["task_id"])["model_used"] != "small" and e.store.row(t["task_id"])["status"] == "done"
+    assert e.gate.held_until(small, e.t[0]) == pytest.approx(T0 + 13982, abs=5)
+    assert e.gate.pacer.state(small.key, e.t[0])["state"] == "normal"
+    rule = lambda g: [r for r, s in g._rules(small) if r.unit == "requests"][0]
+    assert rule(e.gate).amount == 20 and rule(e.gate).mode == "rolling"
+    from intello import quota
+    assert rule(quota.Gate(e.reg, e.gate.db_path, e.gate.clock, ENV3)).amount == 20       # kept over a restart
+    e.t[0] += 8 * 86400
+    assert rule(e.gate).amount == 100                                                       # asked again after a week

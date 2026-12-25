@@ -26,10 +26,11 @@ class CallResult:
 class ProviderError(Exception):
     """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | no_access (403 for this model only) | server | client | network"""
 
-    def __init__(self, kind, status=0, message="", retry_after=None, headers=None):
+    def __init__(self, kind, status=0, message="", retry_after=None, headers=None, daily_limit=None):
         super().__init__(f"{kind} ({status}): {message}")
         self.kind, self.status, self.message = kind, status, message
         self.retry_after, self.headers = retry_after, headers or {}
+        self.daily_limit = daily_limit      # requests per day, when a 429 says that this is the limit that was reached
 
 
 _OVERFLOW = ("context length", "context_length", "maximum context", "too long", "too many tokens",
@@ -61,6 +62,11 @@ def retry_after(h: dict) -> float | None:
     return None
 
 
+# Google names the limit and the wait in the body, not in headers
+_DAILY = re.compile(r'RequestsPerDay[^"]*"[^\]]{0,400}?"quotaValue":\s*"(\d+)"')
+_DELAY = re.compile(r'"retryDelay":\s*"([\d.]+)s"')
+
+
 def classify(status: int, body: str, headers: dict) -> ProviderError:
     low = body.lower()
     h = {k.lower(): v for k, v in headers.items()}
@@ -71,7 +77,10 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
     if status == 429 and "daily free allocation" in low:      # Cloudflare 3036, no header: free again at 00:00 UTC
         ra = 86400 - time.time() % 86400
     if status == 429:
-        return ProviderError("rate_limit", status, msg, ra, h)
+        delay, daily = _DELAY.search(body), _DAILY.search(body)
+        if ra is None and delay:
+            ra = max(float(delay.group(1)), 1.0)
+        return ProviderError("rate_limit", status, msg, ra, h, daily_limit=int(daily.group(1)) if daily and delay else None)
     if status == 403 and _MODEL_403.search(low):   # this model is closed to the account; its other models are fine
         return ProviderError("no_access", status, msg, None, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now

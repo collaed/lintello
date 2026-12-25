@@ -85,7 +85,7 @@ class Pacer:
         if not r or (r["fails"] == 0 and r["cap_interval"] is None):
             return {"state": "normal"}
         return {"state": "cooling" if now < r["cooldown_until"] else "recovering" if r["cap_interval"] else "normal",
-                "failures": r["fails"], "cooldown_until": r["cooldown_until"] or None,
+                "failures": r["fails"], "failures_in_a_row": r["in_a_row"], "cooldown_until": r["cooldown_until"] or None,
                 "current_interval_s": round(r["interval"], 2) if r["interval"] else None,
                 "safe_interval_s": round(r["cap_interval"], 2) if r["cap_interval"] else None,
                 "failed_at_interval_s": round(r["fail_interval"], 2) if r["fail_interval"] else None,

@@ -26,6 +26,7 @@ MIN_TOTAL, MIN_BAND = 20, 5
 DROP = 0.15            # a band is degraded when success < baseline - DROP
 FLOOR = 0.5            # ...and never above this threshold floor
 OVERFLOW_MARGIN = 0.95
+HUNG_MIN_RUNS = 20
 LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
 SIZE_SPAN, SIZE_PRIOR = 1.3, 3   # fitness for one input size: runs within this factor, plus this many at the overall share
 FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
@@ -233,6 +234,20 @@ class Perf:
             return None
         q = lambda f: xs[min(len(xs) - 1, int(f * len(xs)))]
         return {"p50_s": round(q(0.5), 2), "p90_s": round(q(0.9), 2), "n": len(xs), "window_h": LAT_WINDOW_S // 3600}
+
+    def hung_after(self, model: str, max_tokens: int) -> float | None:
+        """Seconds after which a call has most likely hung: ten times the recent p90, and twice what `max_tokens` take at
+        the usual speed. None without enough recent runs."""
+        with self._db() as c:
+            rs = c.execute("SELECT latency_s, output_tokens FROM runs WHERE model=? AND outcome IN ('ok','truncated') "
+                           "AND latency_s IS NOT NULL AND ts>?", (model, self.clock() - LAT_WINDOW_S)).fetchall()
+        if len(rs) < HUNG_MIN_RUNS:
+            return None
+        xs = sorted(r[0] for r in rs)
+        per_token = sorted(r[0] / r[1] for r in rs if (r[1] or 0) >= 50)         # a one-word answer says nothing about speed
+        if not per_token:
+            return None
+        return max(30.0, 10 * xs[int(0.9 * len(xs))], 2 * max_tokens * per_token[len(per_token) // 2])
 
     def report(self, model: str) -> dict:
         m = self.reg.models[model]

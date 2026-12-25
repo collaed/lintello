@@ -1645,3 +1645,21 @@ def test_quota_of_must_name_a_model_with_the_same_provider():
     r["models"]["mid"]["quota_of"] = "nope"
     with pytest.raises(ValueError, match="quota_of"):
         Env(env=ENV3, reg=r)
+
+
+def test_a_hung_call_to_a_fast_model_is_given_up_early():
+    """Seen live: an answer normally takes 3 s, and one call in thirty blocked the account for 120 s."""
+    e = env3()
+    small, big = cand(e, "small"), cand(e, "big")
+    limit = lambda c, n=1000: e.worker._time_limit(c, n)
+    assert limit(small) == 120                                          # nothing is known yet
+    for i in range(20):
+        e.perf.record("small", 100, "ok", 3.0, 300, f"s{i}", "write")
+        e.perf.record("big", 100, "ok", 25.0, 300, f"b{i}", "write")
+    assert limit(small) == 30                                           # ten times its slow answers
+    assert limit(small, 4000) == 80                                     # a long answer: twice the time it needs at its usual speed
+    assert limit(big) == 120 and limit(big, 4000) == 200                # a slow model keeps the full time
+    e.gate.failed(small, None, "timeout")
+    assert limit(small) == 120                                          # perhaps it is slow now, not hung: the next call may take its time
+    e.gate.succeeded(small)
+    assert limit(small) == 30

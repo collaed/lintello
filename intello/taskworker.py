@@ -144,7 +144,13 @@ class Worker:
                         **({"response_format": {"type": "json_object"}} if json_mode else {}))
         return await llmcall.chat(self.reg.base_url(cand.model.provider, self.env), cand.account.api_key(self.env),
                                   cand.model.model_id, messages, max_tokens, defaults,
-                                  timeout=max(120, max_tokens / 20))        # the slowest useful models write 20 to 30 tokens a second
+                                  timeout=self._time_limit(cand, max_tokens))
+
+    def _time_limit(self, cand, max_tokens: int) -> float:
+        full = max(120, max_tokens / 20)                 # the slowest useful models write 20 to 30 tokens a second
+        if not self.perf or self.gate.pacer.state(cand.key).get("failures_in_a_row"):       # after a failure it may just be slow
+            return full
+        return min(full, self.perf.hung_after(cand.model.name, max_tokens) or full)
 
     async def _default_fetch(self, url: str) -> str:
         netsafe.check_url(url, **self._resolve)

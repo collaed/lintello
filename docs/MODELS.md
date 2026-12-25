@@ -71,8 +71,6 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | nemotron-3.5-lightning@nv | `nvidia/nemotron-3.5-lightning-30b-a3b` | medium | 262k | 32k | json, reasoning, text, tools | nvidia | on probation; account-level (our ceiling: 30 req/minute, 2000 req/day) |
 | nemotron-3-nano-omni@nv | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | medium | 256k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (our ceiling: 30 req/minute, 2000 req/day) |
 | qwen4-35b-a3b@nv | `qwen/qwen4-35b-a3b` | medium | 262k | 32k | json, text, tools, vision | nvidia | on probation; account-level (our ceiling: 30 req/minute, 2000 req/day) |
-| inkling-2-small@nv | `thinkingmachines/inkling-2-small` | medium | 262k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (our ceiling: 30 req/minute, 2000 req/day) |
-| inkling-2-mini@nv | `thinkingmachines/inkling-2-mini` | lite | 262k | 32k | json, reasoning, text, tools, vision | nvidia | on probation; account-level (our ceiling: 30 req/minute, 2000 req/day) |
 | laguna-xs-2.1@nv | `poolside/laguna-xs-2.1` | lite | 131k | 32k | code, json, text | nvidia | on probation; account-level (our ceiling: 30 req/minute, 2000 req/day) |
 | ministral-8b | `ministral-8b-latest` | lite | 262k | ? | json, text, tools, vision | mistral | account-level |
 | mistral-small | `mistral-small-latest` | medium | 262k | ? | json, reasoning, text, tools, vision | mistral | account-level |

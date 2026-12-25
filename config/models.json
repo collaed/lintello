@@ -1337,48 +1337,6 @@
    },
    "json_mode": true
   },
-  "inkling-2-small@nv": {
-   "provider": "nvidia",
-   "model": "thinkingmachines/inkling-2-small",
-   "tier": "medium",
-   "accounts": [
-    "nvidia"
-   ],
-   "context_window": 262144,
-   "features": [
-    "reasoning",
-    "text",
-    "tools",
-    "vision"
-   ],
-   "max_output_tokens": 32768,
-   "probation": true,
-   "limits": [],
-   "limits_source": "account",
-   "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
-  },
-  "inkling-2-mini@nv": {
-   "provider": "nvidia",
-   "model": "thinkingmachines/inkling-2-mini",
-   "tier": "lite",
-   "accounts": [
-    "nvidia"
-   ],
-   "context_window": 262144,
-   "features": [
-    "reasoning",
-    "text",
-    "tools",
-    "vision"
-   ],
-   "max_output_tokens": 32768,
-   "probation": true,
-   "limits": [],
-   "limits_source": "account",
-   "cost_per_1k_input": 0,
-   "cost_per_1k_output": 0
-  },
   "laguna-xs-2.1@nv": {
    "provider": "nvidia",
    "model": "poolside/laguna-xs-2.1",

@@ -47,7 +47,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | cohere | cohere | COHERE_API_KEY | 20 req/minute rolling; 1000 req/month fixed (reset 00:00 UTC) |
 | cloudflare | cloudflare | CLOUDFLARE_API_KEY | 9800 credits (neurons)/day fixed (reset 00:00 UTC); 10,000 are free, more is billed on a paid plan |
 | openrouter | openrouter | OPENROUTER_API_KEY | 1000 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
-| kilo | kilo | none needed | 180 req/hour rolling (200 per IP address allowed) |
+| kilo | kilo | none needed | 110 req/hour rolling (about 120 per IP address allowed, measured) |
 
 ## Routable models (`config/models.json`)
 

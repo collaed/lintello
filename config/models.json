@@ -267,12 +267,12 @@
    "limits": [
     {
      "unit": "requests",
-     "amount": 180,
+     "amount": 110,
      "mode": "rolling",
      "per": "hour"
     }
    ],
-   "limits_source": "Kilo documentation, read 2026-12-25: 200 requests an hour per IP address on free models, without an account; 180 leaves room for other programs on this network"
+   "limits_source": "measured 2026-12-25: PROMOTION_MODEL_LIMIT_REACHED after 121 calls in an hour, per IP address and for all models together (the documentation says 200); 110 leaves a margin"
   }
  },
  "models": {

@@ -105,7 +105,7 @@ class Worker:
         self.custodian = None           # daily review of the providers' model lists (custodian.py)
         self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
-        self.headroom: dict[str, int] = {}      # model -> extra max_tokens, learned from empty or starved answers
+        self.headroom: dict[str, int] = perf.headroom() if perf else {}      # model -> extra max_tokens, learned from empty or starved answers
         self._tasks: set = set()
         self._last_waste: dict[str, float] = {}
         self._last_probe: dict[str, float] = {}
@@ -255,6 +255,8 @@ class Worker:
                 more = REASONING_HEADROOM if res.cut and not blank and not learn else 0       # asking again with the same cap would be cut again
                 if learn:
                     self.headroom[cand.model.name] = REASONING_HEADROOM
+                    if self.perf:
+                        self.perf.learn_headroom(cand.model.name, REASONING_HEADROOM)
                 elif out["format"] != "json" and (blank or not res.cut):
                     break
             if blank and len(json.loads(row["excluded_models"])) < 2 and self._others_left(row, out, cand):

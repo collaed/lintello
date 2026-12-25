@@ -886,3 +886,25 @@ def test_an_overloaded_provider_costs_a_background_task_no_attempt():
     e.t[0] += 86400
     e.run(e.cycle())
     assert view(e, t)["status"] == "failed"               # somebody is waiting: say so
+
+
+def test_learned_headroom_survives_a_restart_for_a_week():
+    from intello import taskworker
+    seen = []
+    e = env3(caller=reasoner(1000, seen))
+
+    def once():
+        seen.clear()
+        _, t = e.submit(key=None, mode="interactive", models=["small"], output={"format": "text", "max_tokens": 200})
+        e.run(e.cycle())
+        assert view(e, t)["status"] == "done"
+        return [m for _, m in seen]
+
+    def restart():
+        e.worker = taskworker.Worker(e.store, e.gate, e.reg, reasoner(1000, seen), None, ENV3, perf=e.perf)
+    assert once() == [200, 2200]
+    restart()
+    assert once() == [2200]
+    e.t[0] += 8 * 86400                       # the model may have changed since: find out again
+    restart()
+    assert once() == [200, 2200]

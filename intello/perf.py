@@ -19,6 +19,7 @@ from contextlib import contextmanager
 DB_PATH = os.environ.get("PERF_DB", "/data/perf.db")
 WINDOW_DAYS = float(os.environ.get("INTELLO_PERF_DAYS", "30"))
 BAND_FRACTION = 0.05
+HEADROOM_DAYS = 7      # then the worker finds out again
 MIN_TOTAL, MIN_BAND = 20, 5
 DROP = 0.15            # a band is degraded when success < baseline - DROP
 FLOOR = 0.5            # ...and never above this threshold floor
@@ -38,6 +39,7 @@ class Perf:
                 kind TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER, latency_s REAL,
                 outcome TEXT NOT NULL, score REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
+            c.execute("CREATE TABLE IF NOT EXISTS headroom (model TEXT PRIMARY KEY, tokens INTEGER NOT NULL, ts REAL NOT NULL)")
 
     @contextmanager
     def _db(self):
@@ -59,6 +61,16 @@ class Perf:
                       (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome))
         self._cache.pop(model, None)
         self._fit.pop((model, kind), None)
+
+    def learn_headroom(self, model: str, tokens: int):
+        """This model spends max_tokens on hidden reasoning: remember the extra it needs, also after a restart."""
+        with self._db() as c:
+            c.execute("INSERT OR REPLACE INTO headroom VALUES (?,?,?)", (model, tokens, self.clock()))
+
+    def headroom(self) -> dict:
+        with self._db() as c:
+            return {r["model"]: r["tokens"] for r in c.execute("SELECT * FROM headroom WHERE ts>?",
+                                                               (self.clock() - HEADROOM_DAYS * 86400,))}
 
     def feedback(self, task_id: str, score: float) -> int:
         with self._db() as c:

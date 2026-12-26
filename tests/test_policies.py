@@ -370,7 +370,7 @@ def test_capacity_token_limits_turn_into_calls_and_http_route_is_cached():
     task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
     c = TestClient(app)
     a = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000").json()
-    assert a["mode"] == "idle" and a["by_model"]["small"]["calls"] == 168              # the default is what an idle task may use
+    assert a["mode"] == "idle" and a["by_model"]["small"]["calls"] == 172              # the default is what an idle task may use
     a = c.get("/api/v1/capacity?within=3600&tokens_per_call=2000&mode=interactive").json()
     assert a["by_model"]["small"]["calls"] == 240 and a["totals"]["calls"] < 1000   # 8000 tokens a minute, 2000 per call, 60 minutes
     assert a["cache_ttl_s"] == 45 and a["age_s"] == 0
@@ -658,8 +658,8 @@ def test_reasons_say_what_is_left_and_which_limit_blocks():
     assert d.reasons == ["8 of 100 requests per day left, the last 20 are reserved for interactive tasks"]
     assert d.blocking == [{"unit": "requests", "per": "day", "limit": 100.0, "left": 8.0, "needed": 1.0, "kept_free": 20.0,
                            "refills": "evenly", "source": "header"}]
-    e.t[0] += 20 * 864
-    assert "idle tasks wait until 30 are free" in e.gate.check(c, 100, "idle").reasons[0]
+    e.t[0] += 19 * 864
+    assert "idle tasks wait until 28 are free" in e.gate.check(c, 100, "idle").reasons[0]
 
 
 CLOSED = ['{"errors":[{"message":"AiError: Model Agreement: Prior to using this model, you must submit the prompt \'agree\'."}]}',
@@ -706,7 +706,7 @@ def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
     assert line() is None
 
 
-@pytest.mark.parametrize("mode,calls_back", [("interactive", 0), ("normal", 11), ("idle", 20)])
+@pytest.mark.parametrize("mode,calls_back", [("interactive", 0), ("normal", 11), ("idle", 18)])
 def test_the_promised_time_is_when_the_call_really_passes(mode, calls_back):
     e = env3()
     c = cand(e, "small")
@@ -1131,12 +1131,12 @@ def test_idle_leaves_room_for_the_demand_that_was_seen_not_a_fixed_share():
             e.gate.record(c, 10, "idle")
             n += 1
         return n, e, c
-    assert idle_calls(0)[0] == 71                                  # 20 reserved + 10 spare stay free
-    assert idle_calls(20)[0] == 41                                 # 20 + 10 + half of the 20 that others used
-    n, e, c = idle_calls(50)
-    assert n == 0 and e.gate.check(c, 10, "normal").allowed        # never more than 60 kept: 50 are left, normal still runs
+    assert idle_calls(0)[0] == 73                                  # 20 reserved + 8 spare stay free
+    assert idle_calls(20)[0] == 45                                 # 20 + 8 + 40 % of the 20 that others used
+    n, e, c = idle_calls(60)
+    assert n == 0 and e.gate.check(c, 10, "normal").allowed        # 20 + 8 + 24 kept, 40 are left: normal still runs
     n, e, c = idle_calls(0)
-    assert "idle tasks wait until 30 are free" in e.gate.check(c, 10, "idle").reasons[0]
+    assert "idle tasks wait until 28 are free" in e.gate.check(c, 10, "idle").reasons[0]
 
 
 def test_untested_models_are_tried_by_one_task_in_five_when_a_proven_one_is_free():
@@ -1267,18 +1267,18 @@ def test_capacity_shows_a_clients_own_share_for_a_mode():
     e = env3()
     f = lambda mode, **kw: capacity.forecast(e.store, e.gate, e.perf, 3600, 1500, T0, mode=mode, client_id="cl_a", **kw)
     i, n, d = f("interactive"), f("normal"), f("idle")
-    assert (i["totals"]["calls"], n["totals"]["calls"], d["totals"]["calls"]) == (300, 240, 210)       # all, less 20 %, less 30 %
+    assert (i["totals"]["calls"], n["totals"]["calls"], d["totals"]["calls"]) == (300, 240, 216)       # all, less 20 %, less 28 %
     assert d["you"]["within_s"] == 3600 and d["you"]["done_last_hour"] == 0
-    assert d["you"]["share"] == 1.0 and d["you"]["calls"] == 210
+    assert d["you"]["share"] == 1.0 and d["you"]["calls"] == 216
     e.store.submit(e.store.ensure_client("b"), {**BODY, "key": "b", "mode": "idle"})
     e.store.ensure_client("a")
-    assert f("idle")["you"]["share"] == 0.5 and f("idle")["you"]["calls"] == 105
+    assert f("idle")["you"]["share"] == 0.5 and f("idle")["you"]["calls"] == 108
     e.store.set_limits("cl_a", {"idle_per_day": 20})
     assert f("idle")["you"]["calls"] == 20 and f("normal")["you"]["calls"] == 120
     for k in range(6):
         e.perf.record("big", 100, "empty", 1, 50, f"t{k}", "write")
-    assert f("idle", min_tier="medium")["totals"]["calls"] == 140       # without `small`
-    assert f("idle", kind="write")["totals"]["calls"] == 140            # `big` never gave an answer for this kind
+    assert f("idle", min_tier="medium")["totals"]["calls"] == 144       # without `small`
+    assert f("idle", kind="write")["totals"]["calls"] == 144            # `big` never gave an answer for this kind
 
 
 def test_a_group_move_says_from_where_and_why():
@@ -1989,7 +1989,7 @@ def test_a_large_rolling_limit_keeps_a_few_requests_for_interactive_not_a_fifth(
                            [(c.account.name, c.quota_model, e.t[0] - 3000 + i, 1, "idle", 0) for i in range(amount - n)])
         kept = capacity._kept(e.gate, c, e.gate._rules(c)[-1][0], e.gate._rules(c)[-1][1], mode, e.t[0])
         return e.gate.check(c, 10, mode).allowed, round(kept * amount)
-    assert left(2000, "normal", 60) == (True, 50) and left(2000, "normal", 50) == (False, 50)
-    assert left(2000, "idle", 260) == (True, 250) and left(2000, "idle", 240) == (False, 250)      # and a tenth to spare
-    assert left(110, "idle", 22, "hour") == (True, 21) and left(110, "idle", 20, "hour") == (False, 21)      # an hour: ten
+    assert left(2000, "normal", 50) == (True, 40) and left(2000, "normal", 40) == (False, 40)
+    assert left(2000, "idle", 210) == (True, 200) and left(2000, "idle", 190) == (False, 200)      # and 8 % to spare
+    assert left(110, "idle", 18, "hour") == (True, 17) and left(110, "idle", 16, "hour") == (False, 17)      # an hour: eight
     assert left(100, "normal", 21) == (True, 20) and left(100, "normal", 20) == (False, 20)        # a small limit: a fifth

@@ -35,8 +35,8 @@ python3 tools/lintello_smoke.py http://192.168.3.27:8100 --client my-project   #
 | mode | served | budget it may use |
 |---|---|---|
 | `interactive` | first in line | everything, including the interactive reserve |
-| `normal` | as soon as a capable model has a slot | everything above the reserve (20 %; for a limit with a fixed reset it shrinks to 0 towards the reset, because what is left then is lost; in a rolling window at most 50 requests a day, or 10 an hour) |
-| `idle` (default) | only on capacity that would otherwise be lost | above the fill threshold: the reserve and 10 % more, plus half of what `interactive` and `normal` calls used over the last day, at most 60 % (falling to 0 as a fixed window nears its reset) |
+| `normal` | as soon as a capable model has a slot | everything above the reserve (16 %; for a limit with a fixed reset it shrinks to 0 towards the reset, because what is left then is lost; in a rolling window at most 40 requests a day, or 8 an hour) |
+| `idle` (default) | only on capacity that would otherwise be lost | above the fill threshold: the reserve and 8 % more, plus 40 % of what `interactive` and `normal` calls used over the last day, at most 48 % (falling to 0 as a fixed window nears its reset) |
 
 An `idle` task in the last 10 % of its lifetime (`expires_at`) is treated as `normal`, so it is not dropped for lack of slack. A `normal` task that has waited 10 minutes may dip into the reserve once per 10 minutes per model, so it still progresses under sustained interactive load.
 
@@ -274,7 +274,7 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 * **Redirects** are followed on the upstream's own host and on the hosts its entry allows (covers go to `archive.org`), without the credential when the host changes. Any other redirect is returned to you as the answer.
 * **Cache, per client:** a `200` on a `GET` is kept for the time above. The same request by the same client is then `done` in the submit response itself, with `usage.cached: true` and `cached_at`, no call and no quota. `"cache": false` on the task forces a fresh call. Another client's identical request is a separate call: a hit would disclose what the first one asked.
 * **Errors:** `429`, or a `403` mentioning quota, holds the whole upstream until `Retry-After` (no attempt used), and so does a rate-limit message in the `errors` of a GraphQL `200`; no answer within `timeout_s` of the registry entry (default 30 s, `gutendex` 90 s) is an attempt; `5xx` is an attempt; other `4xx` (e.g. `404`) is the answer.
-* **Pacing:** each upstream is one queue with its own slot, independent of the model accounts, so a batch of 500 lookups is one paced stream and delays no model call. `normal` and `idle` keep 20 % of the pace free for `interactive` (a 1.5 s interval runs at about 1.9 s). `GET /capacity` reports upstreams under `by_upstream`, outside the model totals.
+* **Pacing:** each upstream is one queue with its own slot, independent of the model accounts, so a batch of 500 lookups is one paced stream and delays no model call. `normal` and `idle` keep 16 % of the pace free for `interactive` (a 1.5 s interval runs at about 1.8 s). `GET /capacity` reports upstreams under `by_upstream`, outside the model totals.
 * **Identification:** calls carry `User-Agent: Lintello/1.0 (self-hosted API queue)`. The operator can set `INTELLO_USER_AGENT` to add a contact address, which Open Library and Wikimedia ask for from heavy users.
 
 ## 8. Feeding quality back

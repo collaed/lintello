@@ -34,9 +34,10 @@ from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
 STATED_DAYS = 7       # a daily limit read from a refusal replaces the declared one this long, then the declared one is tried again
-RESERVE_MAX = {86400: 50, 3600: 10}      # rolling window of at least so many seconds: requests kept for interactive
+RESERVE_MAX = {86400: 40, 3600: 8}      # rolling window of at least so many seconds: requests kept for interactive
                        # calls, at most; such a window never gives unused ones back
-IDLE_SPARE = 0.1      # idle leaves this much more than the reserve and the demand seen
+IDLE_SPARE = 0.08     # idle leaves this much more than the reserve and the demand seen
+IDLE_DEMAND = 0.4     # the share of the other modes' recent use that idle leaves free
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
 
@@ -406,14 +407,14 @@ class Gate:
 
     @_once_per_pass
     def _idle_threshold(self, cand, rule, scope, now) -> float:
-        """The share idle work leaves free: the interactive reserve, a little spare, and half of what other modes used in one
+        """The share idle work leaves free: the interactive reserve, a little spare, and IDLE_DEMAND of what other modes used in one
         window (measured over the last day at most). Never more than idle_pressure_threshold."""
         span = min(rule.window_s, 86400)
         with self._db() as c:
             used = c.execute(f"SELECT {'COUNT(*)' if rule.unit == 'requests' else f'SUM({rule.unit})'} FROM usage "
                              "WHERE account=? AND ts>? AND mode!='idle'" + (" AND model=?" if scope else ""),
                              (cand.account.name, now - span, *([scope] if scope else []))).fetchone()[0] or 0
-        return round(min(self.threshold, self.reserve_share(rule) + IDLE_SPARE + 0.5 * used * (rule.window_s / span) / rule.amount), 6)
+        return round(min(self.threshold, self.reserve_share(rule) + IDLE_SPARE + IDLE_DEMAND * used * (rule.window_s / span) / rule.amount), 6)
 
     @_once_per_pass
     def _pace(self, cand, mode, now):

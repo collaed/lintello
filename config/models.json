@@ -1,8 +1,8 @@
 {
  "_comment": "Routable models. Limits are a list of rules; modes: rolling (sliding window, refills continuously), fixed (calendar window that resets at reset.at in reset.tz), interval (one request per every_s seconds). Facts (context, modalities) come from intello.discover; tier, limits and request_defaults are curated. limits_source=declared means unverified: provider headers overwrite them at runtime. 'json' is delivered by Intello itself (schema validation + one retry) for every text model, so it is added at load time. 'upstreams' are plain HTTP APIs behind the same quota gate (tasks with an 'upstream' field).",
  "defaults": {
-  "idle_pressure_threshold": 0.6,
-  "interactive_reserve": 0.2,
+  "idle_pressure_threshold": 0.48,
+  "interactive_reserve": 0.16,
   "unknown_limit": {
    "unit": "requests",
    "amount": 100,

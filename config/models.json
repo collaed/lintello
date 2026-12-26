@@ -69,6 +69,15 @@
    "request_defaults": {
     "reasoning_effort": "low"
    }
+  },
+  "munito": {
+   "base_url": "https://api.munito.ai/inference/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   }
  },
  "accounts": {
@@ -273,6 +282,15 @@
     }
    ],
    "limits_source": "measured 2026-12-25: PROMOTION_MODEL_LIMIT_REACHED after 121 calls in an hour, per IP address and for all models together (the documentation says 200); 110 leaves a margin"
+  },
+  "munito": {
+   "provider": "munito",
+   "key_env": [
+    "MUNITO_API_KEY"
+   ],
+   "max_concurrency": 3,
+   "limits": [],
+   "limits_source": "per model, docs.munito.ai/rate-limits, read 2026-12-26: free tier at low priority (503 when full); without credit on the account nothing is billed, a used-up day answers 429"
   }
  },
  "models": {
@@ -1420,6 +1438,236 @@
    "request_defaults": {
     "reasoning_effort": "none"
    }
+  },
+  "deepseek-v4.1-flash-1214@munito": {
+   "provider": "munito",
+   "model": "deepseek-ai/deepseek-v4.1-flash-1214",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 2,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 252000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash-1017@munito": {
+   "provider": "munito",
+   "model": "deepseek-ai/deepseek-v4.1-flash-1017",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 460000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2027-01-05"
+  },
+  "glm-5.3-flash@munito": {
+   "provider": "munito",
+   "model": "zai-org/glm-5.3-flash",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 165000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2026-12-29"
+  },
+  "inkling-2-mini@munito": {
+   "provider": "munito",
+   "model": "thinkingmachines/inkling-2-mini",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 15,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 127500,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 4000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "request_defaults": {
+    "reasoning_effort": "minimal"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2027-01-05"
+  },
+  "gemma-4-12b@munito": {
+   "provider": "munito",
+   "model": "google/gemma-4-12b",
+   "tier": "lite",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 32768,
+   "features": [
+    "json",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 8192,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 46000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 4000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2027-01-05"
   }
  },
  "upstreams": {
@@ -1726,6 +1974,70 @@
     ]
    },
    "note": "full OPDS catalogue, for members of their Patrons Circle only; the variable holds base64('email:')"
+  },
+  "munito-decisions": {
+   "base_url": "https://api.munito.ai",
+   "path_prefix": "/inference/v1/systemone",
+   "methods": [
+    "POST"
+   ],
+   "key_required": true,
+   "max_concurrency": 2,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Bearer ",
+    "env": [
+     "MUNITO_API_KEY"
+    ]
+   },
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26: 400 a minute and 75,000 input tokens a minute; 200 is our own margin for the token limit; no daily limit stated",
+   "note": "Decision model: typed questions about a text, answered with probabilities"
+  },
+  "gemini-decisions": {
+   "base_url": "https://generativelanguage.googleapis.com",
+   "path_prefix": "/v1beta/decisions",
+   "methods": [
+    "POST"
+   ],
+   "key_required": true,
+   "max_concurrency": 1,
+   "auth": {
+    "in": "header",
+    "name": "x-goog-api-key",
+    "env": [
+     "GOOGLE_API_KEY",
+     "GEMINI_API_KEY"
+    ]
+   },
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 30,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    }
+   ],
+   "limits_source": "our own cautious figures: Google states none for this model; no 429 in 90 calls within 5 minutes on 2026-12-26",
+   "note": "Decision model, second opinion"
   }
  }
 }

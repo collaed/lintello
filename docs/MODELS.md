@@ -48,6 +48,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | cloudflare | cloudflare | CLOUDFLARE_API_KEY | 9800 credits (neurons)/day fixed (reset 00:00 UTC); 10,000 are free, more is billed on a paid plan |
 | openrouter | openrouter | OPENROUTER_API_KEY | 1000 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
 | kilo | kilo | none needed | 110 req/hour rolling (about 120 per IP address allowed, measured) |
+| munito | munito | MUNITO_API_KEY | per-model only; free tier at low priority, nothing is billed without credit on the account |
 
 ## Routable models (`config/models.json`)
 
@@ -100,6 +101,11 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | nemotron-3.5-super-vl@or | `nvidia/nemotron-3.5-super-vl:free` | large | 1.0M | 131k | json, reasoning, text, tools, vision | openrouter | account-level |
 | beam-1.0@kilo | `reflection/beam-contributor` | medium | 1048k | 131k | json, reasoning, text, tools | kilo | account limit |
 | solar-mini-4.5@kilo | `upstage/solar-mini-4-5-free` | medium | 524k | 131k | json, reasoning, text, tools | kilo | account limit |
+| deepseek-v4.1-flash-1214@munito | `deepseek-ai/deepseek-v4.1-flash-1214` | medium | 256k | 65k | json, reasoning, text, tools, vision | munito | 2 req/minute, 252000 tok/minute rolling; 1000000 tok/day fixed (reset 00:00 UTC) |
+| deepseek-v4.1-flash-1017@munito | `deepseek-ai/deepseek-v4.1-flash-1017` | medium | 256k | 65k | json, reasoning, text, tools, vision | munito | 200 req/minute, 460000 tok/minute rolling; 1000000 tok/day fixed (reset 00:00 UTC); offered until 2027-01-05 |
+| glm-5.3-flash@munito | `zai-org/glm-5.3-flash` | medium | 256k | 65k | json, reasoning, text, tools, vision | munito | 10 req/minute, 165000 tok/minute rolling; 1000000 tok/day fixed (reset 00:00 UTC); offered until 2026-12-29 |
+| inkling-2-mini@munito | `thinkingmachines/inkling-2-mini` | medium | 256k | 65k | json, reasoning, text, tools, vision | munito | 15 req/minute, 127500 tok/minute rolling; 4000000 tok/day fixed (reset 00:00 UTC); offered until 2027-01-05 |
+| gemma-4-12b@munito | `google/gemma-4-12b` | lite | 32k | 8k | json, text, tools | munito | 20 req/minute, 46000 tok/minute rolling; 4000000 tok/day fixed (reset 00:00 UTC); offered until 2027-01-05 |
 
 ## Free-allotment models discovered but not enabled
 

@@ -5,6 +5,7 @@ lists two accounts (e.g. two Google keys) is two candidates with independent quo
 """
 import json
 import os
+import time
 from dataclasses import dataclass, field
 
 TIERS = {"lite": 0, "medium": 1, "large": 2}
@@ -82,6 +83,7 @@ class Model:
     json_mode: bool = False  # accepts response_format json_object (tested by hand; it can only return an object)
     probation: bool = False  # not matched to real tasks until a canary run has passed
     quota_of: str | None = None  # the provider counts calls to this model on that model's limits
+    until: str = "9999"  # UTC date from which the provider answers with another model, or none: no longer offered
 
     @property
     def paid(self) -> bool:
@@ -131,8 +133,10 @@ class Registry:
     upstreams: dict = field(default_factory=dict)
 
     def candidates(self, env=os.environ, require_key: bool = True) -> list:
-        out = []
+        out, today = [], _today()
         for m in self.models.values():
+            if today >= m.until:
+                continue
             for an in m.accounts:
                 a = self.accounts[an]
                 if require_key and not a.api_key(env) and not a.key_optional:
@@ -229,6 +233,10 @@ class Registry:
         return min((TIERS[c.model.tier] for c in cands), default=0)
 
 
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
 class _Env(dict):
     def __init__(self, env):
         self._env = env
@@ -292,7 +300,8 @@ def load(path: str = None) -> Registry:
                           int(m.get("max_output_tokens") or 4096), frozenset(feats), tuple(m["accounts"]),
                           tuple(Rule.parse(r) for r in m.get("limits", [])), {**raw["providers"][m["provider"]].get("request_defaults", {}), **m.get("request_defaults", {})},
                           float(m.get("cost_per_1k_input", 0)), float(m.get("cost_per_1k_output", 0)),
-                          json_mode=bool(m.get("json_mode", False)), probation=bool(m.get("probation", False)), quota_of=m.get("quota_of"))
+                          json_mode=bool(m.get("json_mode", False)), probation=bool(m.get("probation", False)), quota_of=m.get("quota_of"),
+                          until=m.get("until", "9999"))
         other = raw["models"].get(m.get("quota_of") or n)
         if not other or other["provider"] != m["provider"]:
             raise ValueError(f"model {n}: quota_of {m['quota_of']!r} is not a model of the same provider")

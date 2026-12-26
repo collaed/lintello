@@ -152,7 +152,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 | Field | Meaning |
 |---|---|
-| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`) |
+| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`, `munito`) |
 | `exclude_providers` | deny-list |
 | `models` | exact model names from `GET /models` (their order is also the start order for a group, 5b) |
 | `data` | `"any"` (default) or `"no_training"`: only providers declared `trains_on_inputs: false`. **Fails closed**: `unknown` is not admitted. |
@@ -261,6 +261,8 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
 | `standard-ebooks-new` | `/feeds/atom/new-releases` | 5 s | 1 d | XML, the latest releases only |
 | `standard-ebooks` | `/feeds/` | 5 s | 7 d | **needs a key** (`STANDARD_EBOOKS_BASIC`): the full OPDS catalogue is for members of their Patrons Circle |
 | `hardcover` | `/v1/graphql` | 1 s | none | **needs a key** (`HARDCOVER_API_KEY`); GraphQL queries only, a `mutation` is a `422` |
+| `munito-decisions` | `/inference/v1/systemone` | 200/min | none | decision model, about 0.2 s, see below |
+| `gemini-decisions` | `/v1beta/decisions` | 30/min, 1000/day | none | decision model, a second opinion; the pace is our own guess |
 
 ```json
 {"upstream": "open-library", "kind": "isbn-lookup", "key": "isbn:9780140328721", "mode": "idle",
@@ -268,6 +270,18 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
 ```
 
 A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request": {"method": "POST", "path": "/v1/graphql", "body": {"query": "{ books(limit: 1) { title } }"}}}`.
+
+**Decision models** (`munito-decisions`, `gemini-decisions`) answer typed questions about a text with probabilities instead of prose, use no model quota and cannot answer off the format. Up to 64 questions a call, of type `noul` (yes or no), `choice` (`criteria`: an object of options) or `score` (`criteria`: an ordered array of levels):
+
+```json
+{"upstream": "munito-decisions", "kind": "title-check", "key": "title:123", "mode": "normal",
+ "request": {"method": "POST", "path": "/inference/v1/systemone", "body": {
+   "model": "perplexity-ai/pplx-decider-v1.3",
+   "state": "Title: Moby-Dick\n\nText: Call me Ishmael. Some years ago ...",
+   "questions": {"same_book": {"type": "noul", "instructions": "Does the text come from the book with this title? Answer no if it belongs to another book, even by the same author."}}}}}
+```
+
+The answer is in `result.http.json.answers.same_book.noul` (0 to 1). For `gemini-decisions` the path is `/v1beta/decisions`, the model `gemini-decision-2`, and the text goes in `input` instead of `state`. Measured on 2026-12-26 with 45 passages of 2,000 characters from the middle of a book, each with its own title and with another book's: the two models separate them equally well (0.97 of 1 for the ranking), but 0.5 is a poor cut-off, because a passage that says nothing about its title gets 0.2 to 0.5. Under about 0.02 the title was wrong each time we looked. Set your own cut-off on cases you know.
 
 * **Request:** `method`, `path`, `query`, and for a `POST` either `body` (JSON) or `form` (form fields). You cannot choose the host or leave `path_prefix` (no `..`, `//`, `@`, `?`, `#`), and the key is never returned. An upstream that needs a key it does not have answers `422 no_capable_model` with `failed_constraint: "key"`, `reason: "missing_key"` and the variable name.
 * **Result:** `{"http": {"status": 200, "json": {...}}}`, or `"text"` for XML and plain text. A **binary** answer gives `{"content_type", "bytes", "content_url"}`; fetch the bytes from `content_url` (`GET /tasks/{id}/content`, same client). Over 5 MB the task fails with `response_too_large`.

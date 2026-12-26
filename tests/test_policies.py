@@ -1993,3 +1993,14 @@ def test_a_large_rolling_limit_keeps_a_few_requests_for_interactive_not_a_fifth(
     assert left(2000, "idle", 210) == (True, 200) and left(2000, "idle", 190) == (False, 200)      # and 8 % to spare
     assert left(110, "idle", 18, "hour") == (True, 17) and left(110, "idle", 16, "hour") == (False, 17)      # an hour: eight
     assert left(100, "normal", 21) == (True, 20) and left(100, "normal", 20) == (False, 20)        # a small limit: a fifth
+
+
+def test_a_model_is_not_offered_from_the_day_its_provider_replaces_it(monkeypatch):
+    from intello import registry
+    reg = registry.load()
+    name = "gemma-4-12b@munito"
+    offered = lambda: name in {c.model.name for c in reg.candidates({"MUNITO_API_KEY": "k"})}
+    monkeypatch.setattr(registry, "_today", lambda: "2027-01-04")
+    assert offered()
+    monkeypatch.setattr(registry, "_today", lambda: "2027-01-05")
+    assert not offered()

@@ -1052,6 +1052,30 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
   },
+  "nemotron-3.5-lightning@or": {
+   "provider": "openrouter",
+   "model": "nvidia/nemotron-3.5-lightning:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning": {
+     "enabled": false
+    }
+   }
+  },
   "gemini-3.5-flash-lite": {
    "provider": "google",
    "model": "gemini-3.5-flash-lite",

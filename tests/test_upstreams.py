@@ -2,6 +2,7 @@
 import copy
 import os
 import sys
+import time
 
 import httpx
 import pytest
@@ -234,6 +235,28 @@ def test_a_plain_api_that_refuses_far_below_its_known_rate_is_only_waited_for():
         e.run(e.cycle())
     assert n[0] == 62                                                    # 60 answers and 2 refusals in 200 s: no slower pace
     assert e.gate.pacer.state("up:lib/up:lib").get("current_interval_s") is None
+
+
+def test_a_stated_reset_is_waited_for_without_trying_every_minute():
+    n, reset = [0], []
+
+    def h(r):
+        n[0] += 1
+        if e.t[0] < reset[0]:                                            # Munito's words, 2026-12-26; its header says 60 s
+            at = time.strftime("%Y-%m-%d %H:%M", time.gmtime(reset[0]))
+            return httpx.Response(429, headers={"retry-after": "60"}, json={"detail": f"The daily free limit of x is reached. It resets at {at} UTC. Add credits to continue now."})
+        return httpx.Response(200, json={})
+    e = make(h, lib={"limits": [{"unit": "requests", "amount": 200, "mode": "rolling", "per": "minute"}]})
+    reset.append((e.t[0] // 60 + 300) * 60)
+    t = ask(e)
+    for _ in range(299):
+        e.run(e.cycle())
+        e.t[0] += 60
+    assert n[0] == 1 and result(e, t)["status"] == "queued"
+    e.t[0] += 120
+    e.run(e.cycle())
+    assert result(e, t)["status"] == "done"
+    assert e.gate.pacer.state("up:lib/up:lib") == {"state": "normal"}    # the day was used up, the pace was fine
 
 
 def test_a_server_error_of_a_plain_api_still_teaches_a_slower_pace():

@@ -263,7 +263,7 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
 | `standard-ebooks-new` | `/feeds/atom/new-releases` | 5 s | 1 d | XML, the latest releases only |
 | `standard-ebooks` | `/feeds/` | 5 s | 7 d | **needs a key** (`STANDARD_EBOOKS_BASIC`): the full OPDS catalogue is for members of their Patrons Circle |
 | `hardcover` | `/v1/graphql` | 1 s | none | **needs a key** (`HARDCOVER_API_KEY`); GraphQL queries only, a `mutation` is a `422` |
-| `munito-decisions` | `/inference/v1/systemone` | 200/min | none | decision model, about 0.2 s, see below |
+| `munito-decisions` | `/inference/v1/systemone` | 200/min, about 6,400/day (measured with texts of 2,000 characters; resets 00:00 UTC) | none | decision model, about 0.2 s, see below |
 | `gemini-decisions` | `/v1beta/decisions` | 30/min, 1000/day | none | decision model, a second opinion; the pace is our own guess |
 
 ```json

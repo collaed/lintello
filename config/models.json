@@ -2045,7 +2045,7 @@
      "per": "minute"
     }
    ],
-   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26: 400 a minute and 75,000 input tokens a minute; 200 is our own margin for the token limit; no daily limit stated",
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26: 400 a minute and 75,000 input tokens a minute; 200 is our own margin for the token limit; the documentation states no daily limit, but it refused with 'daily free limit reached, resets at 00:00 UTC' after 6,412 calls of about 2,000 characters on 2026-12-26",
    "note": "Decision model: typed questions about a text, answered with probabilities"
   },
   "gemini-decisions": {

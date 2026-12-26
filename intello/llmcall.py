@@ -8,6 +8,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import httpx
 
@@ -68,6 +69,15 @@ def retry_after(h: dict) -> float | None:
 # Google names the limit and the wait in the body, not in headers
 _DAILY = re.compile(r'RequestsPerDay[^"]*"[^\]]{0,400}?"quotaValue":\s*"(\d+)"')
 _DELAY = re.compile(r'"retryDelay":\s*"([\d.]+)s"')
+
+
+_RESETS = re.compile(r"resets at (\d{4}-\d\d-\d\d)[ t](\d\d:\d\d)(?::\d\d)? ?utc")      # Munito: "It resets at 2026-12-27 00:00 UTC"
+
+
+def stated_reset(body: str) -> float | None:
+    """The time (epoch) at which the refusal says a used-up limit is free again."""
+    m = _RESETS.search(body.lower())
+    return datetime.fromisoformat(f"{m[1]}T{m[2]}+00:00").timestamp() if m else None
 
 
 def classify(status: int, body: str, headers: dict) -> ProviderError:

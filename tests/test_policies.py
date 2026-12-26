@@ -1733,6 +1733,13 @@ def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
     assert first(slow=40.0, fast_ok=7) == "small"                          # faster but worse
 
 
+def test_a_model_that_has_just_become_slow_is_seen_as_slow():
+    e = env3()
+    for i, s in enumerate([8.0] * 60 + [50.0] * 20):                       # as laguna on 2026-12-26: a fast morning, then slow
+        e.perf.record("small", 100, "ok", s, 5, f"s{i}", "write")
+    assert e.perf.latency("small")["p50_s"] == 50.0
+
+
 def test_the_last_of_several_slots_is_kept_for_normal_and_interactive_tasks():
     reg = copy.deepcopy(REG3)
     reg["accounts"]["a1"]["max_concurrency"] = 2

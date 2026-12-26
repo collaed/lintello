@@ -27,7 +27,7 @@ DROP = 0.15            # a band is degraded when success < baseline - DROP
 FLOOR = 0.5            # ...and never above this threshold floor
 OVERFLOW_MARGIN = 0.95
 HUNG_MIN_RUNS = 20
-LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
+LAT_WINDOW_S, LAT_MIN_RUNS, LAT_RUNS = 6 * 3600, 5, 20   # recent latency: the latest 20 runs, none older than 6 hours
 SIZE_SPAN, SIZE_PRIOR = 1.3, 3   # fitness for one input size: runs within this factor, plus this many at the overall share
 RECENT = 100    # the latest runs that count for quality and fitness: a client's new check shows in hours, not after 30 days
 JUDGED_MIN, JUDGED_PRIOR = 10, 5    # marks a model needs before they count for it, and the weight of the average
@@ -266,8 +266,8 @@ class Perf:
         """Recent latency of successful runs (p50/p90 seconds), or None below LAT_MIN_RUNS samples."""
         with self._db() as c:
             xs = sorted(r[0] for r in c.execute(
-                "SELECT latency_s FROM runs WHERE model=? AND outcome IN ('ok','truncated') AND latency_s IS NOT NULL AND ts>?",
-                (model, self.clock() - LAT_WINDOW_S)))
+                "SELECT latency_s FROM runs WHERE model=? AND outcome IN ('ok','truncated') AND latency_s IS NOT NULL AND ts>? "
+                "ORDER BY ts DESC, id DESC LIMIT ?", (model, self.clock() - LAT_WINDOW_S, LAT_RUNS)))
         if len(xs) < LAT_MIN_RUNS:
             return None
         q = lambda f: xs[min(len(xs) - 1, int(f * len(xs)))]

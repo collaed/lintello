@@ -330,7 +330,8 @@ async def feedback(task_id: str, request: Request):
     """Optional quality signal, {"score": 0..1}; below 0.5 counts as a failure at that input size and drops the
     answer from the client's result cache."""
     c = _client(request)
-    if not _store().get(c["client_id"], task_id):
+    # a task that was replaced is gone, but its run still takes a score
+    if not _store().get(c["client_id"], task_id) and (_store().row(task_id) or not state["perf"].task_runs(task_id)):
         raise TaskError(404, "not_found", "no such task")
     try:
         score = float((await _json(request))["score"])

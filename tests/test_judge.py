@@ -170,3 +170,24 @@ def test_a_handful_of_marks_changes_nothing_yet():
     for i in range(4):
         e.perf.judge(f"small{i}", 0.0)
     assert e.perf.fitness("small", "write") == pytest.approx(0.97)
+
+
+def test_a_replaced_answer_can_still_be_scored():
+    """A client scores a SKIP 0, a second model says SKIP too: the first one was right, but its task is gone."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    e = make()
+    old = e.submit(key="k", models=["small"])[1]["task_id"]
+    e.run(e.cycle())
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    send = lambda tid, s, who=e.client["name"]: c.post(f"/api/v1/tasks/{tid}/feedback", json={"score": s}, headers={"X-Intello-Client": who})
+    assert send(old, 0).json() == {"runs_updated": 1}
+    assert send(old, 1, "someone-else").status_code == 404           # another client's task
+    new = e.submit(key="k", models=["small"], replace=True)[1]["task_id"]
+    assert new != old and e.store.row(old) is None
+    assert send(old, 1.0).json() == {"runs_updated": 1}
+    assert e.perf.task_runs(old)[-1]["score"] == 1.0
+    assert send("tsk_unknown", 1.0).status_code == 404

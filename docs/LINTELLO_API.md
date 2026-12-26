@@ -281,6 +281,8 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 
 `POST /tasks/{id}/feedback {"score": 0.0–1.0}` after your own check (spelling fidelity, identification confirmed…). A score below 0.5 counts as a failure at that input size for that model and task `kind`. `GET /models/performance?model=<name>` shows success and latency per input-size band, the learned `learned_ceiling`, and `by_kind` quality. The ceiling is soft: it only redirects a task while another capable model exists, and only the last 30 days count.
 
+A new score replaces the old one, also after an `ack` or a `replace` (use the old task id). Example: a model answers "nothing to extract" and you doubt it. Score it 0 and submit again with `replace: true`, so that another model tries. If that one says the same, send a high score for both ids; otherwise models that are right to answer nothing lose their rating.
+
 **Marks by a strong model (`judge`).** A client's own check mostly sees form, and then every model gets about the same score. Send `"judge": {"sample": 0.02, "criteria": "what matters most, optional"}` with your tasks and Lintello marks about 1 answer in 50 itself: an extra `idle` task of priority 0, by a free `large` model that did not write the answer (nor the same model at another provider), under your task's own `providers`, `exclude_providers` and `data` rules. The judge sees the assignment and the answer and is told that a longer answer is not a better one.
 
 * Marks are kept apart from your score (`GET /models/performance`, `by_kind.<kind>.judged`: mean 0–1 and number) and do not count for `min_quality`.

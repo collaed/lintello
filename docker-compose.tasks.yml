@@ -1,0 +1,40 @@
+# Intello task queue as a central LAN service.
+#   INTELLO_BIND=192.168.3.27 docker compose -f docker-compose.tasks.yml up -d --build
+# Provider keys are passed through from the shell environment (never written to this file).
+services:
+  intello:
+    build:
+      context: .
+      dockerfile: Dockerfile.tasks
+    container_name: intello
+    restart: unless-stopped
+    ports:
+      - "${INTELLO_BIND:-127.0.0.1}:8100:8000"   # bind to the LAN address, not 0.0.0.0
+    environment:
+      - GROQ_API_KEY
+      - GOOGLE_API_KEY
+      - GEMINI_API_KEY
+      - GOOGLE_API_KEY_2
+      - GOOGLE_BOOKS_API_KEY
+      - MISTRAL_API_KEY
+      - COHERE_API_KEY
+      - CLOUDFLARE_API_KEY
+      - CLOUDFLARE_ACCOUNT_ID
+      - OPENROUTER_API_KEY
+      - NVIDIA_API_KEY
+      - NVIDIA_API_KEY_2   # same NVIDIA account as the first: a fallback, not a second quota
+      - HARDCOVER_API_KEY
+      - MUNITO_API_KEY
+      - STANDARD_EBOOKS_BASIC
+      - INTELLO_USER_AGENT=${INTELLO_USER_AGENT:-Lintello/1.0 (self-hosted API queue)}
+      - INTELLO_TASK_AUTH=${INTELLO_TASK_AUTH:-trust}
+    volumes:
+      - intello-data:/data
+    networks:
+      - default
+      - brainycat_default   # lets BrainyCat reach it as http://intello:8000
+volumes:
+  intello-data:
+networks:
+  brainycat_default:
+    external: true

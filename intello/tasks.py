@@ -21,6 +21,9 @@ from .registry import TIERS
 
 DB_PATH = os.environ.get("TASKS_DB", "/data/tasks.db")
 MAX_INPUT_CHARS = int(os.environ.get("INTELLO_TASK_MAX_INPUT", "200000"))
+MAX_IMAGES, MAX_IMAGE_CHARS = 4, 2_000_000     # per task; characters of one data URL (about 1.5 MB of image)
+IMAGE_TOKENS = 1500      # what one image counts for in context_tokens: 180 to 1,850 were measured, depending on the model
+IMAGE_URL = re.compile(r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}")
 RESULT_INLINE_MAX = int(os.environ.get("INTELLO_RESULT_INLINE_MAX", "65536"))
 RETENTION_S = float(os.environ.get("INTELLO_RESULT_RETENTION_DAYS", "14")) * 86400
 FINAL = ("done", "failed", "expired", "cancelled")
@@ -126,6 +129,7 @@ class TaskStore:
                 url TEXT, body TEXT, event TEXT, tries INTEGER DEFAULT 0, due_at REAL, status TEXT DEFAULT 'pending',
                 last_status TEXT, delivery_id TEXT);
             CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries(status, due_at);
+            CREATE TABLE IF NOT EXISTS task_images (task_id TEXT PRIMARY KEY, urls TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS groups (
                 client_id TEXT NOT NULL, grp TEXT NOT NULL, model TEXT NOT NULL, pinned_at REAL,
                 PRIMARY KEY (client_id, grp));
@@ -411,6 +415,16 @@ class TaskStore:
                 netsafe.check_url(ref, **({"resolve": self._resolver} if self._resolver else {}))
             except netsafe.UnsafeURL as e:
                 raise TaskError(422, "input_ref_unsafe", str(e))
+        images = inp.get("images") or None
+        if images is not None:
+            if http or body.get("judge") is not None:
+                raise TaskError(422, "invalid_task", "input.images does not go with upstream or judge")
+            if not isinstance(images, list) or len(images) > MAX_IMAGES or not all(isinstance(i, str) for i in images):
+                raise TaskError(422, "invalid_task", f"input.images must be a list of at most {MAX_IMAGES} data URLs")
+            if any(len(i) > MAX_IMAGE_CHARS for i in images):
+                raise TaskError(413, "input_too_large", f"an image over {MAX_IMAGE_CHARS} characters as a data URL; make it smaller")
+            if not all(IMAGE_URL.fullmatch(i) for i in images):
+                raise TaskError(422, "invalid_task", "each image must be data:image/jpeg;base64,... (or png, webp), without line breaks")
         needs = body.get("needs") or ["text"]
         if not isinstance(needs, list) or not all(isinstance(n, str) for n in needs):
             raise TaskError(422, "invalid_task", "needs must be a list of strings")
@@ -433,7 +447,9 @@ class TaskStore:
                 needs = needs + ["json"]
             if "text" not in needs:
                 needs = ["text"] + needs
-        ctx = body.get("context_tokens") or (estimate_tokens(body["prompt"] + (text or "")) + out["max_tokens"])
+            if images and "vision" not in needs:
+                needs = needs + ["vision"]
+        ctx = body.get("context_tokens") or (estimate_tokens(body["prompt"] + (text or "")) + out["max_tokens"] + IMAGE_TOKENS * len(images or []))
         cb = body.get("callback")
         if cb:
             try:
@@ -488,7 +504,7 @@ class TaskStore:
                 "group": grp.strip() if grp else None, "affinity": "none" if http else aff, "affinity_wait_s": aw,
                 "min_quality": mq, "temperature": temp, "system": sysm or None,
                 "task_filters": self._parse_filters(body, "task"),
-                "input_text": text, "input_ref": ref, "needs": sorted(set(needs)), "min_tier": min_tier,
+                "input_text": text, "input_ref": ref, "images": images, "needs": sorted(set(needs)), "min_tier": min_tier,
                 "context_tokens": int(ctx), "priority": priority, "mode": mode, "not_before": nb, "expires_at": ex,
                 "max_attempts": max(1, min(10, int(body.get("max_attempts", 3)))),
                 "max_cost_usd": float(body.get("max_cost_usd", 0)), "output": out, "callback": cb,
@@ -506,7 +522,7 @@ class TaskStore:
                     self._set_pin(pc, client["client_id"], t["group"], first)
         hd = {k: t[k] for k in ("prompt", "input_text", "input_ref", "needs", "min_tier", "output", "mode", "max_cost_usd")}
         for k, v in (("system", t["system"]), ("temperature", t["temperature"]), ("group", t["group"]),
-                     ("min_quality", t["min_quality"]), ("affinity", None if t["affinity"] == "none" else t["affinity"]),
+                     ("min_quality", t["min_quality"]), ("images", t["images"]), ("affinity", None if t["affinity"] == "none" else t["affinity"]),
                      ("filters", None if t["filters"] == self._parse_filters(None, "") | {"data": "any"} else t["filters"])):
             if v is not None:           # new fields join the hash only when used, so older keys keep their hash
                 hd[k] = v
@@ -530,6 +546,7 @@ class TaskStore:
                 if old["status"] in ("running",):
                     raise TaskError(409, "task_running", "cannot replace a running task")
                 c.execute("DELETE FROM tasks WHERE task_id=?", (old["task_id"],))
+                c.execute("DELETE FROM task_images WHERE task_id=?", (old["task_id"],))
                 score = next((x["score"] for x in reversed(self.perf.task_runs(old["task_id"])) if x["score"] is not None), None) if self.perf else None
                 if score is not None and score < 0.5 and t["affinity"] != "require" and any(x.model.name != old["model_used"] for x in left):
                     bad = old["model_used"]            # the client rejected this model's answer: another one tries
@@ -546,6 +563,8 @@ class TaskStore:
                        json.dumps(t["metadata"]), h, t["not_before"], t["expires_at"], now,
                        json.dumps(t["filters"]), t["group"], t["affinity"], t["affinity_wait_s"], t["min_quality"],
                        t["system"], t["temperature"], ck, int(t["cache"] == "keep"), json.dumps(t["judge"]) if t["judge"] else None))
+            if t["images"]:         # in a table of their own: the matcher reads the rows of the queue all the time
+                c.execute("INSERT INTO task_images VALUES (?,?)", (tid, json.dumps(t["images"])))
             if bad:
                 c.execute("UPDATE tasks SET excluded_models=? WHERE task_id=?", (json.dumps([bad]), tid))
             row = c.execute("SELECT * FROM tasks WHERE task_id=?", (tid,)).fetchone()
@@ -585,6 +604,8 @@ class TaskStore:
         """Everything that decides the answer or who may give it. The text itself is not stored, only this hash."""
         d = {k: t[k] for k in ("kind", "prompt", "input_text", "system", "temperature", "output", "needs", "min_tier",
                                "context_tokens", "max_cost_usd", "min_quality", "filters")}
+        if t["images"]:
+            d["images"] = t["images"]
         return "m:" + hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
     def drop_cached(self, client_id: str, task_ids: list, keep_too: bool = True):
@@ -798,7 +819,13 @@ class TaskStore:
             error=?, input_text=NULL WHERE task_id=?""",
                   (status, now, json.dumps(result) if result is not None else None,
                    json.dumps(usage) if usage else None, model, json.dumps(error) if error else None, r["task_id"]))
+        c.execute("DELETE FROM task_images WHERE task_id=?", (r["task_id"],))
         self._event(c, c.execute("SELECT * FROM tasks WHERE task_id=?", (r["task_id"],)).fetchone(), now)
+
+    def images(self, task_id: str) -> list:
+        with self._db() as c:
+            r = c.execute("SELECT urls FROM task_images WHERE task_id=?", (task_id,)).fetchone()
+        return json.loads(r[0]) if r else []
 
     def requeue_running(self) -> int:
         """After a restart: running tasks go back to queued; the interrupted attempt is not counted."""

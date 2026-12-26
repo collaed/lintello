@@ -44,7 +44,7 @@ SYSTEM = ("You are completing a background task for another application. Follow 
 
 
 def build_messages(prompt: str, input_text: str | None, output: dict, strict: bool = False,
-                   system: str | None = None) -> list:
+                   system: str | None = None, images: list = ()) -> list:
     user = prompt if not input_text else f"{prompt}\n\n---\n{input_text}"
     if output["format"] == "json":
         user += "\n\nReturn ONLY a single valid JSON value. No markdown fences, no commentary, no line breaks or indentation."
@@ -57,7 +57,8 @@ def build_messages(prompt: str, input_text: str | None, output: dict, strict: bo
                  "Keep what matters most and leave out the rest. "
                  "Keep to the language and the form asked for above.")       # without this line a French text got an English answer
     return [{"role": "system", "content": SYSTEM + (f"\n\n{system}" if system else "")},
-            {"role": "user", "content": user}]
+            {"role": "user", "content": user if not images else [{"type": "text", "text": user}] + [
+                {"type": "image_url", "image_url": {"url": u}} for u in images]}]
 
 
 def strip_reasoning(text: str) -> str:
@@ -279,6 +280,7 @@ class Worker:
                     text = await self.fetch(row["input_ref"])
                 except (ValueError, netsafe.UnsafeURL, httpx.HTTPError) as e:
                     return self._attempt_failed(tid, "provider_error", f"input ref: {e}")
+            images = s.images(tid) if "vision" in row["needs"] else []
             res = None
             est_in = max(1, row["context_tokens"] - out["max_tokens"])
             more = 0
@@ -293,7 +295,7 @@ class Worker:
                     extra["json_mode"] = True
                 cap = min(out["max_tokens"] + max(room, self.headroom.get(cand.model.name, 0)) + more,
                           max(out["max_tokens"], cand.model.max_output_tokens))
-                res = await self._call(cand, build_messages(row["prompt"], text, out, strict, row["system"]), cap, mode, **extra)
+                res = await self._call(cand, build_messages(row["prompt"], text, out, strict, row["system"], images), cap, mode, **extra)
                 lat = time.monotonic() - t0
                 self.gate.record(cand, (res.input_tokens + res.output_tokens) or row["context_tokens"], mode, res.headers,
                                  out_tokens=res.output_tokens or None)

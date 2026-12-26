@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import httpx
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from intello import llmcall, perf as perfmod, quota, registry, taskworker, tasks  # noqa: E402
@@ -83,6 +84,50 @@ def test_vision_task_only_reaches_vision_model():
     e.submit(needs=["text", "vision"], key="v")
     e.run(e.cycle())
     assert e.calls == ["big"]
+
+
+IMG = "data:image/png;base64,iVBORw0KGgo="
+
+
+def test_an_image_reaches_a_vision_model_and_is_forgotten_afterwards():
+    sent = []
+
+    async def caller(cand, messages, max_tokens):
+        sent.append((cand.model.name, messages[-1]["content"]))
+        return llmcall.CallResult("Moby-Dick", 50, 10, {})
+    e = Env(caller=caller)
+    _, t = e.submit(input={"text": "Read it.", "images": [IMG]}, key="c")           # needs "vision" by itself
+    assert e.store.images(t["task_id"]) == [IMG]
+    e.run(e.cycle())
+    name, content = sent[0]
+    assert name == "big" and content[0]["type"] == "text" and "Read it." in content[0]["text"]
+    assert content[1:] == [{"type": "image_url", "image_url": {"url": IMG}}]
+    assert e.store.get(e.client["client_id"], t["task_id"])["status"] == "done" and e.store.images(t["task_id"]) == []
+
+
+def test_another_image_is_another_task_and_a_replaced_or_cancelled_one_leaves_none():
+    e = Env()
+    _, a = e.submit(input={"images": [IMG]}, key="c")
+    assert e.submit(input={"images": [IMG]}, key="c")[0] == 200
+    other = IMG.replace("KGgo=", "KGgp=")
+    with pytest.raises(tasks.TaskError) as x:
+        e.submit(input={"images": [other]}, key="c")
+    assert x.value.status == 409
+    _, b = e.submit(input={"images": [other]}, key="c", replace=True)
+    assert e.store.images(a["task_id"]) == [] and e.store.images(b["task_id"]) == [other]
+    e.store.cancel(e.client["client_id"], b["task_id"])
+    assert e.store.images(b["task_id"]) == []
+
+
+@pytest.mark.parametrize("kw, status", [
+    ({"input": {"images": ["https://example.org/a.png"]}}, 422), ({"input": {"images": IMG}}, 422),
+    ({"input": {"images": [IMG + "\n"]}}, 422), ({"input": {"images": [IMG] * 5}}, 422),
+    ({"input": {"images": [IMG[:-1] + "A" * tasks.MAX_IMAGE_CHARS]}}, 413),
+    ({"input": {"images": [IMG]}, "judge": {"sample": 0.5}}, 422)])
+def test_images_that_cannot_be_used_are_refused_at_submit(kw, status):
+    with pytest.raises(tasks.TaskError) as x:
+        Env().submit(**kw)
+    assert x.value.status == status
 
 
 def test_idempotency_and_conflict():

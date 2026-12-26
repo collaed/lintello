@@ -110,6 +110,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `kind` | label for statistics and per-kind quality (default `task`) |
 | `key` | idempotency key, unique per `(client, kind, key)`. Same payload → `200` and the same `task_id`; different payload → `409` unless `replace: true`. If you scored the replaced answer below 0.5, the replacement goes to another model. Everything that shapes the answer is part of the payload (policy, group, system, temperature...), so build the key from all of it |
 | `input.text` / `input.ref` | inline text (max 200 000 chars, else `413`) or an `http(s)` URL fetched when the task is picked |
+| `input.images` | up to 4 images for models that can see, each a data URL: `data:image/jpeg;base64,…` (or `png`, `webp`; no line breaks; at most 2,000,000 characters, about 1.5 MB, else `413`). `vision` is added to `needs` by itself, and `context_tokens` counts 1,500 per image. The images are deleted when the task ends. Not together with `judge` or `upstream`. |
 | `needs`, `min_tier` | capability filter (default `["text"]`, `lite`). `output.format: "json"` adds `json` for you |
 | `context_tokens` | estimated input + output; default `len(prompt+input)/3 + output.max_tokens` |
 | `priority` | 0–100, compared within a mode; waiting adds 2 per hour (at most 60), a client's share of the last hour's calls subtracts up to 150 (see *Sharing between clients*) |

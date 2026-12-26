@@ -1086,6 +1086,20 @@ def test_fitness_depends_on_the_input_size():
     assert used(e, prompt="x" * 20000) == "mid"
 
 
+def test_recent_scores_outweigh_a_long_good_past():
+    """Live: a client began to check for a quote; the smallest model fell from 0.96 to 0.6 and kept its old average."""
+    e = env3()
+    for i in range(400):
+        e.t[0] += 1
+        e.perf.record("small", 2000 - i, "ok", 1.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 2000 - i, "ok", 1.0, 5, f"m{i}", "write")
+        e.perf.feedback(f"s{i}", 0.96 if i < 300 else 0.6)
+        e.perf.feedback(f"m{i}", 0.9)
+    assert e.perf.fitness("small", "write") == pytest.approx(0.6)
+    assert e.perf.quality("small", "write")["score"] == 0.6
+    assert used(e, kind="write", prompt="a passage") == "mid"
+
+
 def test_min_quality_needs_clear_evidence_not_one_weak_answer():
     """Live: 0.995 0.556 0.942 0.947 0.989 averages 0.886; at 0.9 the best model for the job was dropped over one chunk."""
     def score(e, model, scores):

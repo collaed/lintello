@@ -29,6 +29,7 @@ OVERFLOW_MARGIN = 0.95
 HUNG_MIN_RUNS = 20
 LAT_WINDOW_S, LAT_MIN_RUNS = 6 * 3600, 5   # recent latency: short window so a spike ages out within hours
 SIZE_SPAN, SIZE_PRIOR = 1.3, 3   # fitness for one input size: runs within this factor, plus this many at the overall share
+RECENT = 100    # the latest runs that count for quality and fitness: a client's new check shows in hours, not after 30 days
 JUDGED_MIN, JUDGED_PRIOR = 10, 5    # marks a model needs before they count for it, and the weight of the average
 FAILURES = ("invalid_output", "empty", "timeout", "server", "overflow")
 
@@ -162,9 +163,9 @@ class Perf:
                     "p50_answer_chars": at(v["chars"], 0.5)} for k, v in out.items()}
 
     def quality(self, model: str, kind: str, min_samples: int = 5) -> dict | None:
-        """Mean client score for one task kind with its sample count, or None below min_samples scored runs
+        """Mean of the latest RECENT client scores for one task kind with its sample count, or None below min_samples scored runs
         (a model with no evidence is admitted, so the ledger can learn)."""
-        sc = [r["score"] for r in self._rows(model) if r["kind"] == kind and r["score"] is not None]
+        sc = [r["score"] for r in sorted(self._rows(model), key=lambda r: r["ts"]) if r["kind"] == kind and r["score"] is not None][-RECENT:]
         if len(sc) < min_samples:
             return None
         # margin: the standard error, how far the mean of so few scores may be off by chance
@@ -189,7 +190,7 @@ class Perf:
         return min(1.0, level(model) / best) if best else 1.0
 
     def fitness(self, model: str, kind: str, min_samples: int = 5, tokens: int | None = None) -> float | None:
-        """One number for the choice of model: share of usable answers x mean client score x standing by the judge's marks
+        """One number for the choice of model, from its latest RECENT runs: share of usable answers x mean client score x standing by the judge's marks
         for this task kind, or None
         below min_samples answered runs. A model without enough scores counts at the kind's average score, so it is
         neither favoured nor penalised. A text cut off at max_tokens is usable only if the client scored it 0.5 or more. Provider outages (server, timeout) say nothing about quality and are left out.
@@ -202,8 +203,9 @@ class Perf:
         since = self.clock() - WINDOW_DAYS * 86400
         with self._db() as c:
             n, ok, scored, score = c.execute(
-                "SELECT COUNT(*), SUM(outcome='ok' OR (outcome='truncated' AND COALESCE(score,0)>=0.5)), COUNT(score), AVG(score) FROM runs WHERE model=? AND kind=? "
-                "AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty')", (model, kind, since)).fetchone()
+                "SELECT COUNT(*), SUM(outcome='ok' OR (outcome='truncated' AND COALESCE(score,0)>=0.5)), COUNT(score), AVG(score) FROM "
+                "(SELECT outcome, score FROM runs WHERE model=? AND kind=? AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty') "
+                "ORDER BY ts DESC LIMIT ?)", (model, kind, since, RECENT)).fetchone()
             if n >= min_samples and scored < min_samples:
                 score = c.execute("SELECT AVG(score) FROM runs WHERE kind=? AND ts>?", (kind, since)).fetchone()[0]
             if n < min_samples:         # too little for this kind; but a model that never gave a usable answer to anything is a 0

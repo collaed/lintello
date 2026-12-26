@@ -229,3 +229,11 @@ def test_a_router_added_under_an_older_rule_is_forgotten_at_the_next_start():
     reg = registry.Registry({n: m for n, m in e.reg.models.items() if n != "nova-70b"}, e.reg.accounts, e.reg.providers)
     c = cu.Custodian(reg, e.gate, e.store.canary, e.path)
     assert "free" not in reg.models and set(c.st["added"]) == {"nova-70b"}
+
+
+def test_cloudflares_form_and_decision_models_are_not_chat_models():
+    """Live: they want `fields` or `questions` instead of messages and failed their canary every six hours."""
+    from intello.custodian import wanted
+    rec = lambda i: {"id": i, "free": True, "context_window": 128000, "provider": "cloudflare"}
+    assert not any(wanted(rec(f"@cf/cloudflare/{n}")) for n in ("clairic", "clairic-flash", "clef", "clef-2"))
+    assert wanted(rec("@cf/zai-org/glm-4.7-flash"))

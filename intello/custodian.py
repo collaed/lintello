@@ -29,7 +29,7 @@ MAX_NEW_PER_RUN, MAX_AUTO = 4, 12          # per provider
 MIN_CONTEXT = 8000
 DROP_AFTER_S, FORGET_AFTER_S = 7 * 86400, 30 * 86400
 SUFFIX = {"groq": "@groq", "openrouter": "@or", "cloudflare": "@cf"}
-SKIP = re.compile(r"preview|customtools|computer-use|deep-research|antigravity|experimental|-exp\b|-\d{3}$|lora|uncensored|guard|-fim\b|vibe|toolcall|/(auto|free)$", re.I)
+SKIP = re.compile(r"preview|customtools|computer-use|deep-research|antigravity|experimental|-exp\b|-\d{3}$|lora|uncensored|guard|-fim\b|vibe|toolcall|/(auto|free)$|/(clairic|clef)\b", re.I)
 
 
 def wanted(rec: dict) -> bool:

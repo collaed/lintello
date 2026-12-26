@@ -261,6 +261,29 @@ def test_a_stated_reset_is_waited_for_without_trying_every_minute():
     assert e.gate.pacer.state("up:lib/up:lib") == {"state": "normal"}    # the day was used up, the pace was fine
 
 
+@pytest.mark.parametrize("body, wait", [
+    ({"errors": [{"message": "you have used up your daily free allocation of 10,000 neurons", "code": 3036}]}, None),
+    ({"error": {"code": 429, "message": "You exceeded your current quota. " + "x" * 500, "details": [
+        {"violations": [{"quotaId": "EmbedContentRequestsPerDayPerUserPerProjectPerModel-FreeTier", "quotaValue": "1000"}]},
+        {"retryDelay": "43369s"}]}}, 43369)])
+def test_the_end_of_a_daily_allowance_is_known_from_cloudflare_and_google(body, wait):
+    e = make(lambda r: httpx.Response(429, json=body), lib={})
+    t, start = ask(e), e.t[0]
+    e.run(e.cycle())
+    until = start + wait if wait else start + 86400 - start % 86400
+    assert tasks.parse_ts(result(e, t)["held_until"]) == pytest.approx(until, abs=2)
+    assert e.gate.pacer.state("up:lib/up:lib") == {"state": "normal"}
+
+
+def test_an_upstream_address_may_name_a_variable():
+    seen = []
+    e = make(lambda r: seen.append(str(r.url)) or httpx.Response(200, json={}), lib={"base_url": "https://lib.example/accounts/{ACC}/@cf"})
+    e.worker.env = {**e.worker.env, "ACC": "a1"}
+    ask(e)
+    e.run(e.cycle())
+    assert seen and seen[0].startswith("https://lib.example/accounts/a1/@cf/")
+
+
 def test_a_server_error_of_a_plain_api_still_teaches_a_slower_pace():
     e = make(lambda r: httpx.Response(200, json={}), lib={})
     lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))

@@ -193,7 +193,7 @@ class Worker:
     async def _fetch_upstream(self, up, spec, params, headers, secret_names):
         """The call, following redirects only to the upstream's own host or the hosts its registry entry allows, and
         without the credential when the host changes."""
-        url, method = up["base_url"].rstrip("/") + spec["path"], spec["method"]
+        url, method = self.reg.upstream_url(up, self.env).rstrip("/") + spec["path"], spec["method"]
         home = urlsplit(url).hostname
         extra = {"form": spec["form"]} if spec.get("form") is not None else {}
         if up.get("timeout_s"):
@@ -242,7 +242,7 @@ class Worker:
         if status == 429 or in_body or (status == 403 and ("quota" in low or "ratelimit" in low or "rate limit" in low)):
             wait = parse_duration((h.get("retry-after") or h.get("Retry-After"))) or (3600 if status == 403 else 60)
             log.info("refused: %s retry_after=%s %s", cand.key, wait, low[:300])
-            reset = llmcall.stated_reset(low)
+            reset = llmcall.stated_reset(text, now()) if isinstance(text, str) else None
             if reset:                            # the day is used up: wait for the new one, our pace was not the cause
                 wait = max(reset - now(), 60)
             else:

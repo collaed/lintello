@@ -147,6 +147,9 @@ class Registry:
     def base_url(self, provider: str, env=os.environ) -> str:
         return self.providers[provider]["base_url"].format_map(_Env(env))
 
+    def upstream_url(self, up: dict, env=os.environ) -> str:
+        return up["base_url"].format_map(_Env(env))
+
     def capable(self, needs, min_tier="lite", context_tokens=0, max_cost_usd=0.0,
                 out_tokens=0, min_context=0, cands=None) -> list:
         """Candidates that could ever serve a task (ignores current quota)."""

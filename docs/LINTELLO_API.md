@@ -267,6 +267,7 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
 | `hardcover` | `/v1/graphql` | 1 s | none | **needs a key** (`HARDCOVER_API_KEY`); GraphQL queries only, a `mutation` is a `422` |
 | `munito-decisions` | `/inference/v1/systemone` | 200/min, about 6,400/day (measured with texts of 2,000 characters; resets 00:00 UTC) | none | decision model, about 0.2 s, see below |
 | `gemini-decisions` | `/v1beta/decisions` | 30/min, 1000/day | none | decision model, a second opinion; the pace is our own guess |
+| `cloudflare-embeddings` | `/embeddinggemma-2` | 60/min, 1000/day (our own ceilings) | none | texts to vectors, see below |
 
 ```json
 {"upstream": "open-library", "kind": "isbn-lookup", "key": "isbn:9780140328721", "mode": "idle",
@@ -286,6 +287,15 @@ A `POST` upstream takes a body instead, e.g. `{"upstream": "hardcover", "request
 ```
 
 The answer is in `result.http.json.answers.same_book.noul` (0 to 1). For `gemini-decisions` the path is `/v1beta/decisions`, the model `gemini-decision-2`, and the text goes in `input` instead of `state`. Measured on 2026-12-26 with 45 passages of 2,000 characters from the middle of a book, each with its own title and with another book's: the two models separate them equally well (0.97 of 1 for the ranking), but 0.5 is a poor cut-off, because a passage that says nothing about its title gets 0.2 to 0.5. Under about 0.02 the title was wrong each time we looked. Include the start of the text when the question is about its source: in BrainyCat's test on 27 books, the first 500 characters plus 1,500 from the middle gave right titles 0.525 or more, another book by the same author 0.437 or less (13 cases) and unrelated titles under 0.01, while 2,000 characters from the middle alone mixed the first two. Set your own cut-off on cases you know.
+
+**Embeddings** (`cloudflare-embeddings`) turn a text into 768 numbers, so that texts about the same thing lie close together, also across languages. Use them to find duplicates, similar books, or a text that does not fit its title.
+
+```json
+{"upstream": "cloudflare-embeddings", "kind": "embed", "key": "embed:batch-17", "mode": "idle",
+ "request": {"method": "POST", "path": "/embeddinggemma-2", "body": {"input": ["first text", "second text"]}}}
+```
+
+The vectors are in `result.http.json.result.data[i].embedding`, in the order of the texts. Compare them by cosine. A request may be 64 KB, about 20 texts of 2,000 characters (accented letters count up to 6 bytes each), and the answer is about 10 KB per text, so `ack` each task when you have stored it. `"dimensions": 256` in the body gives shorter vectors. Tested on 2026-12-26 with ten English and ten French descriptions of the same books in different words: the right partner came first for 9 of 10 in both directions, but the similarities lie close together (partners 0.68 or more, other books up to 0.70), so rank candidates and set a cut-off on cases you know. It is cheap: 16,000 texts of 400 tokens use about 1,000 of Cloudflare's 10,000 free credits a day, which the chat models there share. Vectors of different models cannot be compared, so keep one model for all your texts.
 
 **When an API is used up.** The answer to `POST /tasks` and every view of a queued upstream task have `held_until`: the time (ISO-8601) from which the API can answer again, when that is a minute or more away (the provider refused, for example for its daily limit, or one of the ceilings above is reached), otherwise `null`. The task stays queued and runs by itself then. Check it on submit to pause a long run instead of sending the rest elsewhere.
 

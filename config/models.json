@@ -2094,6 +2094,43 @@
    "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26: 400 a minute and 75,000 input tokens a minute; 200 is our own margin for the token limit; the documentation states no daily limit, but it refused with 'daily free limit reached, resets at 00:00 UTC' after 6,412 calls of about 2,000 characters on 2026-12-26",
    "note": "Decision model: typed questions about a text, answered with probabilities"
   },
+  "cloudflare-embeddings": {
+   "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/google",
+   "path_prefix": "/embeddinggemma-2",
+   "methods": [
+    "POST"
+   ],
+   "key_required": true,
+   "max_concurrency": 1,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Bearer ",
+    "env": [
+     "CLOUDFLARE_API_KEY"
+    ]
+   },
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 60,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "our own ceilings: Cloudflare allows 3000 a minute, but the calls share the 10,000 free neurons a day with its chat models (154 neurons per million tokens, developers.cloudflare.com/workers-ai/platform/pricing, read 2026-12-26)",
+   "note": "Embeddings: texts to vectors of 768 numbers, for comparing meaning across languages"
+  },
   "gemini-decisions": {
    "base_url": "https://generativelanguage.googleapis.com",
    "path_prefix": "/v1beta/decisions",

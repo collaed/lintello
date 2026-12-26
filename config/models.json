@@ -1328,6 +1328,52 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
   },
+  "gemini-helium": {
+   "provider": "google",
+   "model": "gemini-helium",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 5,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "20 a day stated in Google's 429 on 2026-12-26; low effort because at its default 11 of 12 answers were empty",
+   "probation": true,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
   "nemotron-3.5-super-vl@nv": {
    "provider": "nvidia",
    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",

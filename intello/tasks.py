@@ -29,6 +29,7 @@ BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
 PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
 OWN_CLIENT, OWN_WEIGHT = "custodian", 0.05     # Lintello's own marks, exams and advice: about 2 % of a busy client's calls
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
+SLOT_FACTOR = 2.0        # models that share an account's slots: one that is this much faster (and as good) takes the slot
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
 TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
@@ -1096,11 +1097,11 @@ class TaskStore:
         return self.perf.fitness(model, r["kind"], tokens=r["context_tokens"] - json.loads(r["output"])["max_tokens"])
 
     def much_faster(self, a, b, r) -> bool:
-        """Model a answers in a third of model b's time or less, and is about as good for this task."""
+        """Model a answers in half of model b's time or less, and is about as good for this task."""
         if not self.perf:
             return False
         la, lb = self.perf.latency(a.model.name), self.perf.latency(b.model.name)
-        return bool(la and lb and la["p50_s"] * SLOW_FACTOR < lb["p50_s"]
+        return bool(la and lb and la["p50_s"] * SLOT_FACTOR < lb["p50_s"]
                     and (self._fitness(a.model.name, r) or 0) > (self._fitness(b.model.name, r) or 0) - QUALITY_GAP)
 
     def _outclassed(self, r, cand, now) -> bool:

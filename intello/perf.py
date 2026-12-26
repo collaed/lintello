@@ -90,6 +90,13 @@ class Perf:
             return [dict(r) for r in c.execute("""SELECT ts, model, kind, outcome, input_tokens, output_tokens, latency_s, score, judged, chars, detail
                 FROM runs WHERE task_id=? ORDER BY id""", (task_id,))]
 
+    def answered(self, since: float, kind: str | None, before: int | None) -> list:
+        """The runs that gave an answer, newest first; `before` is a run id."""
+        with self._db() as c:
+            return c.execute("""SELECT id, ts, model, task_id, kind, score FROM runs WHERE ts>=? AND id<? AND (? IS NULL OR kind=?)
+                AND task_id IS NOT NULL AND outcome IN ('ok','truncated') ORDER BY id DESC""",
+                             (since, before or 1 << 62, kind, kind)).fetchall()
+
     def judge(self, task_id: str, mark: float) -> int:
         """The mark (0-1) of a strong model for the answer to this task (judge.py), kept apart from the client's score."""
         return self.feedback(task_id, mark, "judged")

@@ -126,6 +126,16 @@ async def list_tasks(request: Request, status: str = None, kind: str = None, sin
     return out
 
 
+@router.get("/answers")
+async def answers(request: Request, kind: str = None, key: str = None, below: float = None, since: str = None,
+                  before: int = None, limit: int = 100):
+    """Your answered tasks without their text: which model answered and the score you gave, also after an ack or a replace."""
+    try:
+        return _store().answers(_client(request)["client_id"], kind, key, below, since, before, limit)
+    except ValueError:
+        raise TaskError(422, "invalid_task", "since must be an ISO-8601 time")
+
+
 @router.get("/groups/{group}")
 async def get_group(group: str, request: Request):
     """The model a group is pinned to (affinity), whether it is available, and which models served its tasks."""

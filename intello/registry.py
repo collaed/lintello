@@ -201,7 +201,7 @@ class Registry:
         return {"trains_on_inputs": d.get("trains_on_inputs", "unknown"), "retention": d.get("retention")}
 
     def filter_reason(self, f: dict, cand) -> str | None:
-        """Why the task filters {providers, exclude_providers, models, data} rule this candidate out, or None.
+        """Why the task filters {providers, exclude_providers, models, exclude_models, data} rule this candidate out, or None.
         Upstream (HTTP) pseudo-models are exempt: such a task names its upstream explicitly."""
         if not f or cand.model.kind != "llm":
             return None
@@ -210,7 +210,7 @@ class Registry:
             return "provider_not_allowed"
         if p in (f.get("exclude_providers") or ()):
             return "provider_not_allowed"
-        if f.get("models") is not None and cand.model.name not in f["models"]:
+        if f.get("models") is not None and cand.model.name not in f["models"] or cand.model.name in f.get("exclude_models", ()):
             return "model_not_allowed"
         if f.get("data") == "no_training" and self.data_policy(p)["trains_on_inputs"] is not False:
             return "data_policy"       # fail closed: 'unknown' is not admitted
@@ -250,7 +250,7 @@ def _only(f, reason):
     if reason == "provider_not_allowed":
         return {"providers": f.get("providers"), "exclude_providers": f.get("exclude_providers")}
     if reason == "model_not_allowed":
-        return {"models": f.get("models")}
+        return {"models": f.get("models"), "exclude_models": f.get("exclude_models", ())}
     return {"data": f.get("data")}
 
 
@@ -259,7 +259,8 @@ def _filter_detail(reason, f, closest):
         return (f"providers allow-list {f.get('providers')} / deny-list {f.get('exclude_providers')} leave none "
                 f"of the capable models; closest excluded: {closest}")
     if reason == "model_not_allowed":
-        return f"models {f.get('models')} are not capable of this task; closest excluded: {closest}"
+        return (f"models {f.get('models') or 'all'} without {f.get('exclude_models') or 'exceptions'} leave none capable of this task; "
+                f"closest excluded: {closest}")
     return ("data: no_training admits only providers declared trains_on_inputs=false; the capable providers are "
             f"declared true or unknown (closest excluded: {closest}). Use data: any to admit them")
 

@@ -69,6 +69,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `POST /tasks/batch` | `{"tasks": [...]}`, up to 500; one result per task |
 | `GET /tasks/{id}` | status and result |
 | `GET /tasks?status=&kind=&since=&limit=` | list yours (no results; reconcile after downtime) |
+| `GET /answers?kind=&key=&below=&since=&before=&limit=` | who answered what, without the text: `task_id`, `kind`, `key`, `model`, `score`, `at`, newest first. Acknowledged and replaced tasks are included, so you can find a wrong score and send a new one. `below=0.5` lists only your poor scores; without `since` it covers the last 24 hours; pass `next` as `before` for the next page |
 | `GET /tasks/events?since=<cursor>&wait=30&limit=100` | pull feed (long poll) |
 | `PATCH /tasks/{id}` | change `priority`, `mode`, `not_before`, `expires_at` while queued |
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
@@ -117,7 +118,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `callback` | `{url, events}`; events from `queued running done failed expired cancelled`, default the four final ones |
 | `metadata` | opaque JSON returned unchanged everywhere |
 | `system`, `temperature` | optional system instruction (kept apart from the prompt, appended to Lintello's own) and sampling temperature 0–2. Both are part of the idempotency hash |
-| `providers`, `exclude_providers`, `models`, `data` | where the text may go (section 5a) |
+| `providers`, `exclude_providers`, `models`, `exclude_models`, `data` | where the text may go (section 5a) |
 | `group`, `affinity`, `affinity_wait_s` | keep the tasks of one job on one model (section 5b) |
 | `cache` | `true` or `"keep"`: reuse your own earlier answer to the same request (section 5c); default off for model tasks |
 | `judge` | `{sample, criteria?}`: have a random share of the answers marked by a strong model (section 8). Not part of the idempotency hash |
@@ -155,9 +156,10 @@ Applied after capability matching, so the error says whether *nothing is big eno
 | `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`, `munito`) |
 | `exclude_providers` | deny-list |
 | `models` | exact model names from `GET /models` (their order is also the start order for a group, 5b) |
+| `exclude_models` | model names to leave out. For a **second opinion** send the same task under a new `key` (e.g. `<key>/2`) with `exclude_models: ["<model_used of the first answer>"]`: no score, no `replace` and no change to the prompt needed, and the first answer stays |
 | `data` | `"any"` (default) or `"no_training"`: only providers declared `trains_on_inputs: false`. **Fails closed**: `unknown` is not admitted. |
 
-*Per-client default*: `PUT /api/v1/admin/clients/{client_id}/policy` with the same four fields (also accepted as `policy` on `POST /admin/clients`), shown by `GET /me`. A task may **narrow** it (intersection of allow-lists, union of deny-lists, `no_training` cannot be lifted) and never widen it. Unknown provider or model names are a `422`, so a typo cannot silently starve a task.
+*Per-client default*: `PUT /api/v1/admin/clients/{client_id}/policy` with the same fields (also accepted as `policy` on `POST /admin/clients`), shown by `GET /me`. A task may **narrow** it (intersection of allow-lists, union of deny-lists, `no_training` cannot be lifted) and never widen it. Unknown provider or model names are a `422`, so a typo cannot silently starve a task.
 
 *Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq` declares `false`, `google` (unpaid quota) declares `true`, the others `unknown`, so `data: "no_training"` currently means Groq only. The operator should check these against the current terms and edit them. The operator of the installation in section 12 has accepted that providers may train on what is sent, so `any` stays its default and no client policy is set. `GET /capacity?data=no_training` shows what the stricter choice would cost.
 

@@ -31,7 +31,7 @@ STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
 TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
-               "providers", "exclude_providers", "models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
+               "providers", "exclude_providers", "models", "exclude_models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
                "cache", "replace", "upstream", "request", "judge"}
 JUDGED_ANSWER_S = 7 * 86400     # how long a marked answer can be read next to its mark (judge.py)
 WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
@@ -118,6 +118,7 @@ class TaskStore:
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, task_id TEXT NOT NULL,
                 type TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS events_client ON events(client_id, seq);
+            CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
             CREATE TABLE IF NOT EXISTS deliveries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT, task_id TEXT, event_seq INTEGER,
                 url TEXT, body TEXT, event TEXT, tries INTEGER DEFAULT 0, due_at REAL, status TEXT DEFAULT 'pending',
@@ -218,7 +219,8 @@ class TaskStore:
             raise TaskError(422, "invalid_task", f"{where}.data must be 'any' or 'no_training'")
         return {"providers": lst("providers", set(self.reg.providers)),
                 "exclude_providers": lst("exclude_providers", set(self.reg.providers)) or [],
-                "models": lst("models", set(self.reg.models)), "data": data}
+                "models": lst("models", set(self.reg.models)), "data": data,
+                **({"exclude_models": x} if (x := lst("exclude_models", set(self.reg.models))) else {})}
 
     @staticmethod
     def _narrow(base: dict, task: dict) -> dict:
@@ -228,7 +230,8 @@ class TaskStore:
         return {"providers": inter(base["providers"], task["providers"]),
                 "exclude_providers": sorted(set(base["exclude_providers"]) | set(task["exclude_providers"])),
                 "models": inter(base["models"], task["models"]),
-                "data": "no_training" if "no_training" in (base["data"], task["data"]) else "any"}
+                "data": "no_training" if "no_training" in (base["data"], task["data"]) else "any",
+                **({"exclude_models": out} if (out := sorted({*base.get("exclude_models", ()), *task.get("exclude_models", ())})) else {})}
 
     def _filters(self, r) -> dict:
         return json.loads(r["filters"]) if r["filters"] else {}
@@ -690,6 +693,27 @@ class TaskStore:
         with self._db() as c:
             rows = c.execute(q + " ORDER BY queued_at DESC LIMIT ?", a + [min(limit, 500)]).fetchall()
         return [self._view(r, with_result=False) for r in rows]
+
+    def answers(self, client_id: str, kind=None, key=None, below=None, since=None, before=None, limit=100) -> dict:
+        """Who answered what, with the client's score and without the text, newest first. It reads the run ledger and the
+        events, so acknowledged and replaced tasks are listed too."""
+        limit, seen, out, last = max(1, min(limit, 500)), set(), [], None
+        with self._db() as c:
+            for r in self.perf.answered(parse_ts(since) or self.clock() - 86400, kind, before):
+                if r["task_id"] in seen:            # an earlier run of a task: the score belongs to its last one
+                    continue
+                seen.add(r["task_id"])
+                if below is not None and (r["score"] is None or r["score"] >= below):
+                    continue
+                ev = c.execute("SELECT body FROM events WHERE task_id=? AND client_id=? LIMIT 1", (r["task_id"], client_id)).fetchone()
+                k = json.loads(ev["body"])["key"] if ev else None
+                if not ev or (key is not None and k != key):
+                    continue
+                if len(out) == limit:
+                    return {"answers": out, "next": last}
+                out.append({"task_id": r["task_id"], "kind": r["kind"], "key": k, "model": r["model"], "score": r["score"], "at": iso(r["ts"])})
+                last = r["id"]
+        return {"answers": out, "next": None}
 
     def events_since(self, client_id: str, cursor: int = 0, limit: int = 100) -> dict:
         with self._db() as c:

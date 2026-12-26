@@ -110,6 +110,56 @@ def test_client_policy_is_a_default_a_task_can_narrow_but_never_widen():
     assert x2.value.body["error"]["failed_constraint"] == "data"
 
 
+def test_a_second_opinion_leaves_out_the_model_that_gave_the_first():
+    """BrainyCat: ask again without a poor score first and without changing the prompt."""
+    e = env3()
+    _, t = e.submit(mode="interactive", key="q")
+    e.run(e.cycle())
+    first = e.store.row(t["task_id"])["model_used"]
+    status, t2 = e.submit(mode="interactive", key="q/2", exclude_models=[first])
+    assert status == 202
+    e.run(e.cycle())
+    assert e.store.row(t2["task_id"])["model_used"] not in (None, first)
+    assert e.store.row(t["task_id"])["model_used"] == first                             # the first answer is still there
+    assert err(e, key="z", exclude_models=["nope"]).status == 422
+    x = err(e, key="z", exclude_models=["small", "mid", "big"])
+    assert x.body["error"]["code"] == "no_capable_model" and x.body["error"]["failed_constraint"] == "models"
+    assert "exclude_models" not in json.loads(e.store.row(t["task_id"])["filters"])     # hashes of kept answers stay the same
+
+
+def test_a_client_lists_who_answered_what_and_its_scores_even_after_ack_and_replace():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    e = env3()
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    h = {"X-Intello-Client": "web"}
+    body = {"prompt": "p", "kind": "write", "key": "k1", "mode": "interactive"}
+    one = c.post("/api/v1/tasks", json=body, headers=h).json()["task_id"]
+    e.run(e.cycle())
+    c.post(f"/api/v1/tasks/{one}/feedback", json={"score": 0}, headers=h)
+    c.post(f"/api/v1/tasks/{one}/ack", headers=h)
+    two = c.post("/api/v1/tasks", json={**body, "replace": True}, headers=h).json()["task_id"]
+    e.run(e.cycle())
+    c.post("/api/v1/tasks", json={**body, "key": "k2"}, headers={"X-Intello-Client": "other"})
+    e.run(e.cycle())
+    get = lambda q="": c.get("/api/v1/answers" + q, headers=h).json()
+    rows = get()["answers"]
+    assert [(r["task_id"], r["key"], r["score"]) for r in rows] == [(two, "k1", None), (one, "k1", 0.0)]     # newest first, only its own
+    assert set(rows[0]) == {"task_id", "kind", "key", "model", "score", "at"} and rows[0]["model"] != rows[1]["model"]
+    assert [r["task_id"] for r in get("?below=0.5")["answers"]] == [one]
+    assert get("?kind=other")["answers"] == [] and get("?key=k2")["answers"] == []
+    page = get("?limit=1")
+    assert [r["task_id"] for r in page["answers"]] == [two]
+    assert [r["task_id"] for r in get(f"?limit=1&before={page['next']}")["answers"]] == [one]
+    assert get("?limit=2")["next"] is None                                  # nothing older
+    e.t[0] += 90000
+    assert get()["answers"] == [] and len(get("?since=2020-01-01T00:00:00Z")["answers"]) == 2     # the last 24 hours unless asked
+    assert c.get("/api/v1/answers?since=yesterday", headers=h).status_code == 422
+
+
 def test_policy_is_visible_over_http_and_validated():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

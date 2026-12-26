@@ -651,10 +651,21 @@ class TaskStore:
                 "queued_at": iso(r["queued_at"]), "started_at": iso(r["started_at"]),
                 "finished_at": iso(r["finished_at"]), "error": err, "metadata": j(r["metadata"]),
                 "priority": r["priority"], "mode": r["mode"], "not_before": iso(r["not_before"]),
-                "expires_at": iso(r["expires_at"]), "acked": bool(r["acked"]),
+                "expires_at": iso(r["expires_at"]), "acked": bool(r["acked"]), "held_until": iso(self._held_until(r)),
                 "group": r["grp"], "affinity": r["affinity"] if r["grp"] else None,
                 "pinned_model": self._pin(r), "pinned_model_moved": self._moves.get((r["client_id"], r["grp"])) if self._pin(r) else None,
                 "affinity_met": None if r["affinity_met"] is None else bool(r["affinity_met"])}
+
+    def _held_until(self, r) -> float | None:
+        """When the plain API that a queued task needs can answer again, if that is a minute or more away: the provider refused,
+        or a limit is used up. A client can then pause its run."""
+        if r["status"] != "queued" or not r["needs"].startswith('["upstream:'):
+            return None
+        now = self.clock()
+        for cand in self.reg.candidates(self.env):
+            if cand.key.startswith("up:") and self.static_ok(r, cand):
+                until = self.gate.check(cand, r["context_tokens"], self.gate_modes(r, cand, now)[0], now).wait_until
+                return until if until and until >= now + 60 else None
 
     def _event(self, conn, r, now, status=None):
         """Record a state change for the pull feed and queue a callback if subscribed."""

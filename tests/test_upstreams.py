@@ -253,9 +253,11 @@ def test_a_stated_reset_is_waited_for_without_trying_every_minute():
         e.run(e.cycle())
         e.t[0] += 60
     assert n[0] == 1 and result(e, t)["status"] == "queued"
+    at = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(reset[0]))      # so that a client can pause its run by itself
+    assert ask(e, path="/2")["held_until"] == at == e.store.list(e.client["client_id"], status="queued")[-1]["held_until"]
     e.t[0] += 120
     e.run(e.cycle())
-    assert result(e, t)["status"] == "done"
+    assert result(e, t)["status"] == "done" and result(e, t)["held_until"] is None and ask(e, path="/3")["held_until"] is None
     assert e.gate.pacer.state("up:lib/up:lib") == {"state": "normal"}    # the day was used up, the pace was fine
 
 

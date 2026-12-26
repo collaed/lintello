@@ -241,6 +241,7 @@ class Worker:
         in_body = up.get("graphql_read_only") and _graphql_limited(text)
         if status == 429 or in_body or (status == 403 and ("quota" in low or "ratelimit" in low or "rate limit" in low)):
             wait = parse_duration((h.get("retry-after") or h.get("Retry-After"))) or (3600 if status == 403 else 60)
+            log.info("refused: %s retry_after=%s %s", cand.key, wait, low[:300])
             self.gate.failed(cand, wait, str(status))
             self.gate.hold(cand, now() + wait, "rate limit in answer" if in_body else str(status))
             return s.retry_later(tid, 0, count_attempt=False)

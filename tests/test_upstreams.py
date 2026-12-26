@@ -220,6 +220,22 @@ def test_timeout_and_several_path_prefixes_come_from_the_registry():
         ask(e, path="/c")
 
 
+def test_a_plain_api_that_refuses_far_below_its_known_rate_is_only_waited_for():
+    n = [0]
+
+    def h(r):
+        n[0] += 1
+        return httpx.Response(429, headers={"retry-after": "30"}) if n[0] % 21 == 0 else httpx.Response(200, json={})
+    e = make(h, lib={"limits": [{"unit": "requests", "amount": 200, "mode": "rolling", "per": "minute"}]})
+    for i in range(60):
+        ask(e, path=f"/{i}")
+    for _ in range(200):
+        e.t[0] += 1
+        e.run(e.cycle())
+    assert n[0] == 62                                                    # 60 answers and 2 refusals in 200 s: no slower pace
+    assert e.gate.pacer.state("up:lib/up:lib").get("current_interval_s") is None
+
+
 def test_a_server_error_of_a_plain_api_still_teaches_a_slower_pace():
     e = make(lambda r: httpx.Response(200, json={}), lib={})
     lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))

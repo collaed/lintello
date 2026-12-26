@@ -227,11 +227,7 @@ class Gate:
             with self._db() as c:
                 c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.quota_model, e.daily_limit, now))
         else:
-            calls = self.recent_calls(cand, now)
-            per_min = min((r.amount for r, _ in self._rules(cand) if r.unit == "requests" and r.mode == "rolling" and r.window_s == 60), default=0)
-            if e.retry_after and len(calls) <= per_min / 2:
-                calls = []              # far below the known rate: another user of the key, not our pace; just wait as told
-            self.pacer.failure(cand.key, calls, e.retry_after, "429", now)
+            self.failed(cand, e.retry_after, "429", now)
         wait = e.retry_after or 60
         if e.daily_limit and any(r.mode == "fixed" and now - fixed_bounds(r, now)[0] < 600 for r, _ in self._rules(cand)):
             wait = min(wait, 120)       # the provider still counts the old day: a new one cannot be used up in minutes
@@ -270,7 +266,11 @@ class Gate:
         or timeout teaches no pace: over 1,700 calls they were no more frequent when we called faster."""
         now = self.clock() if now is None else now
         ours = reason == "429" or cand.key.startswith("up:")
-        return self.pacer.failure(cand.key, self.recent_calls(cand, now) if ours else [], retry_after, reason, now, ours)
+        calls = self.recent_calls(cand, now) if ours else []
+        per_min = min((r.amount for r, _ in self._rules(cand) if r.unit == "requests" and r.mode == "rolling" and r.window_s == 60), default=0)
+        if retry_after and len(calls) <= per_min / 2:
+            calls, ours = [], False     # far below the known rate: another user of the key, not our pace; just wait as told
+        return self.pacer.failure(cand.key, calls, retry_after, reason, now, ours)
 
     def succeeded(self, cand, now=None):
         self.pacer.success(cand.key, now)

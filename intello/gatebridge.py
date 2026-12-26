@@ -14,7 +14,7 @@ from .llmcall import retry_after
 from .quota import parse_duration
 from .registry import Candidate
 
-_Mod = namedtuple("_Mod", "name model_id")
+_Mod = namedtuple("_Mod", "name model_id rules", defaults=((),))
 
 
 class _Shim(namedtuple("_Shim", "account model key quota_model")):

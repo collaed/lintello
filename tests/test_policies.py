@@ -1733,6 +1733,22 @@ def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
     assert first(slow=40.0, fast_ok=7) == "small"                          # faster but worse
 
 
+def test_a_model_that_only_times_out_on_a_kind_goes_last_for_a_day():
+    e = env3()
+    fit = lambda kind: (e.perf._fit.clear(), e.perf.fitness("small", kind))[1]
+    for i in range(8):
+        e.perf.record("small", 100, "ok", 5.0, 5, f"w{i}", "write")        # fine on short work
+    for i in range(3):
+        assert fit("extract") is None
+        e.perf.record("small", 9000, "timeout", None, 0, f"x{i}", "extract")
+    assert fit("extract") == 0 and fit("write") > 0.9
+    e.t[0] += 86401
+    assert fit("extract") is None                                          # tried again the next day
+    for i in range(4):
+        e.perf.record("small", 9000, "ok" if i == 0 else "timeout", None, 5, f"y{i}", "extract")
+    assert fit("extract") is None                                          # it can do it: a slow hour, not a limit
+
+
 def test_a_model_that_has_just_become_slow_is_seen_as_slow():
     e = env3()
     for i, s in enumerate([8.0] * 60 + [50.0] * 20):                       # as laguna on 2026-12-26: a fast morning, then slow

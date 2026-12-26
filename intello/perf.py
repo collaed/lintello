@@ -220,6 +220,10 @@ class Perf:
                                   "kind!='canary' AND outcome IN ('ok','truncated','invalid_output','empty')", (model, since)).fetchone()
                 n = 0 if ok else n
             share = ok / n if n >= min_samples else None
+            if share is None:           # nothing but timeouts for this kind in the last day: too slow for it
+                late, answers = c.execute("SELECT COALESCE(SUM(outcome='timeout'),0), COALESCE(SUM(outcome!='timeout'),0) FROM runs "
+                                          "WHERE model=? AND kind=? AND ts>?", (model, kind, self.clock() - 86400)).fetchone()
+                share = 0.0 if late >= 3 and not answers else None
             standing = self._standing(c, model, kind, since) if share else 1.0
             if share and step is not None:
                 size = 2 ** (step / 4)

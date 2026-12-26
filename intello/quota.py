@@ -458,8 +458,10 @@ class Gate:
                 # idle must also clear its own, higher threshold: do not promise the earlier time
                 keep = max(need + floor, self._idle_threshold(cand, rule, scope, now) * rule.amount) if mode == "idle" and rule.mode == "rolling" else need + floor
                 when = self._free_at(rule, st, rule.amount - keep, now)
-                if rule.mode == "fixed" and mode == "normal" and floor and st["remaining"] >= need:      # the reserve shrinks before the reset
+                if rule.mode == "fixed" and floor and st["remaining"] >= need:      # the reserve shrinks before the reset
                     when = st["next_reset"] - (st["remaining"] - need) / (self.reserve * rule.amount) * rule.window_s
+                    if mode == "idle":
+                        when = max(when, st["next_reset"] - st["remaining"] / rule.amount / self._idle_threshold(cand, rule, scope, now) * rule.window_s)
                 waits.append(when) if when else None
                 reasons.append(f"{max(0, st['remaining']):.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left"
                                + (f", the last {floor:.0f} are reserved for interactive tasks" if floor else
@@ -468,12 +470,14 @@ class Gate:
                 continue
             if mode == "idle":
                 frac = st["remaining"] / rule.amount
-                thr = self._idle_threshold(cand, rule, scope, now)
+                full = thr = self._idle_threshold(cand, rule, scope, now)
                 if rule.mode == "fixed":
                     thr *= max(0.0, (st["next_reset"] - now) / rule.window_s)
                 if frac < thr:
                     # wait until the window has refilled / reset enough
                     when = self._free_at(rule, st, rule.amount - max(thr * rule.amount, need + floor), now)
+                    if rule.mode == "fixed":            # the threshold shrinks towards the reset
+                        when = st["next_reset"] - frac / full * rule.window_s
                     waits.append(when) if when else None
                     reasons.append(f"{st['remaining']:.0f} of {rule.amount:.0f} {rule.unit} per {_per(rule)} left; "
                                    f"idle tasks wait until {thr * rule.amount:.0f} are free")

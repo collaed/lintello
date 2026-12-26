@@ -1533,6 +1533,23 @@ def test_the_interactive_reserve_of_a_fixed_window_shrinks_towards_the_reset():
     assert e.gate.check(small, 10, "interactive").allowed
 
 
+def test_an_idle_task_is_told_when_the_shrinking_reserve_frees_a_call_not_the_reset():
+    """Live: OpenRouter said 00:00 all evening while a call came free every few minutes."""
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["limits"] = [{"unit": "requests", "amount": 100, "per": "day", "mode": "fixed", "reset": {"at": "00:00", "tz": "UTC"}}]
+    e = Env(env=ENV3, reg=r)
+    small = cand(e, "small")
+    reset = e.gate.snapshot()[0]["rules"][0]["next_reset"]
+    e.t[0] = reset - 12 * 3600
+    while (d := e.gate.check(small, 10, "idle")).allowed:
+        e.gate.record(small, 10, "idle")
+    assert "idle tasks wait" in d.reasons[0] and e.t[0] < d.wait_until < e.t[0] + 2 * 3600
+    e.t[0] = d.wait_until - 60
+    assert not e.gate.check(small, 10, "idle").allowed
+    e.t[0] = d.wait_until + 60
+    assert e.gate.check(small, 10, "idle").allowed
+
+
 def test_json_is_asked_for_without_indentation():
     """An indented answer spent a sixth of its tokens on whitespace and was cut off at the limit."""
     from intello.taskworker import build_messages

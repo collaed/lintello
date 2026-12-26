@@ -232,7 +232,10 @@ class Gate:
             if e.retry_after and len(calls) <= per_min / 2:
                 calls = []              # far below the known rate: another user of the key, not our pace; just wait as told
             self.pacer.failure(cand.key, calls, e.retry_after, "429", now)
-        self.hold(cand, now + (e.retry_after or 60), "429", "quota")
+        wait = e.retry_after or 60
+        if e.daily_limit and any(r.mode == "fixed" and now - fixed_bounds(r, now)[0] < 600 for r, _ in self._rules(cand)):
+            wait = min(wait, 120)       # the provider still counts the old day: a new one cannot be used up in minutes
+        self.hold(cand, now + wait, "429", "quota")
 
     def release(self, account: str, model: str | None = None) -> int:
         """Operator override: lift the holds of an account (e.g. credit was topped up), or of one of its models."""

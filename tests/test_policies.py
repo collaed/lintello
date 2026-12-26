@@ -1420,6 +1420,21 @@ def test_capacity_does_not_count_a_day_the_provider_says_is_used_up():
     assert f(86400) == 20 and f(reset - T0 - 60) == 0           # only what comes after the reset
 
 
+def test_yesterdays_limit_refused_just_after_the_reset_does_not_cost_the_new_day():
+    """Google, 2026-12-26 08:00:00: a call 0.2 s after the reset was refused on the old day's count, with the wait until
+    the next reset, a day away."""
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["limits"] = [{"unit": "requests", "amount": 500, "per": "day", "mode": "fixed", "reset": {"at": "00:00", "tz": "UTC"}}]
+    e = Env(env=ENV3, reg=r)
+    small = cand(e, "small")
+    reset = e.gate.snapshot()[0]["rules"][0]["next_reset"]
+    no = lambda at: llmcall.ProviderError("rate_limit", 429, "", reset + 86400 - at, daily_limit=500)
+    e.gate.refused(small, no(reset + 0.2), now=reset + 0.2)
+    assert e.gate.held_until(small, reset + 1) == pytest.approx(reset + 120, abs=1)
+    e.gate.refused(small, no(reset + 3600), now=reset + 3600)
+    assert e.gate.held_until(small, reset + 3601) == pytest.approx(reset + 86400, abs=1)
+
+
 def test_an_untested_model_does_not_pin_a_group_while_a_proven_one_exists():
     """An experiment may cost one chunk, not the whole book."""
     e = env3()

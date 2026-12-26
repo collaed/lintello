@@ -1241,6 +1241,15 @@ def test_equal_backlogs_share_by_weight():
     assert 26 <= _started(e, 40, "cl_late") <= 33                       # about 3 of 4
 
 
+def test_lintellos_own_checks_take_only_a_trickle_from_a_busy_client():
+    e = env3()
+    own = e.store.ensure_client("custodian")
+    for i in range(120):
+        e.submit(key=f"a{i}", mode="idle", priority=60)
+        e.store.submit(own, {**BODY, "key": f"b{i}", "mode": "idle", "priority": 0})
+    assert 1 <= _started(e, 100, "cl_custodian") <= 4                   # with the weight of a real client: about 30
+
+
 def test_order_is_interactive_then_normal_then_idle_whatever_the_age_and_use():
     e = env3()
     other = e.store.ensure_client("other")

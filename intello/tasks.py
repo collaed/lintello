@@ -27,6 +27,7 @@ FINAL = ("done", "failed", "expired", "cancelled")
 EVENT_NAMES = ("queued", "running", "done", "failed", "expired", "cancelled")
 BACKOFF_S = (30, 120, 600, 3600, 21600)  # callback retries
 PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is treated as normal
+OWN_CLIENT, OWN_WEIGHT = "custodian", 0.05     # Lintello's own marks, exams and advice: about 2 % of a busy client's calls
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
 TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
@@ -137,6 +138,7 @@ class TaskStore:
                 PRIMARY KEY (candidate, day));
             """)
             self._add_columns(c, "clients", {"policy": "TEXT", "idle_per_day": "INTEGER"})
+            c.execute("UPDATE clients SET weight=? WHERE client_id=? AND weight=1", (OWN_WEIGHT, "cl_" + OWN_CLIENT))
             self._add_columns(c, "groups", {"moved": "TEXT"})
             self._add_columns(c, "tasks", {
                 "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
@@ -336,8 +338,9 @@ class TaskStore:
             r = c.execute("SELECT * FROM clients WHERE client_id=?", (cid,)).fetchone()
             if not r:
                 c.execute("""INSERT INTO clients (client_id, name, key_hash, callback_secret, weight, daily_cap, disabled,
-                    created_at) VALUES (?,?,?,?,1,NULL,0,?)""",
-                          (cid, name, secrets.token_hex(32), "whsec_" + secrets.token_urlsafe(24), self.clock()))
+                    created_at) VALUES (?,?,?,?,?,NULL,0,?)""",
+                          (cid, name, secrets.token_hex(32), "whsec_" + secrets.token_urlsafe(24),
+                           OWN_WEIGHT if name == OWN_CLIENT else 1, self.clock()))
                 r = c.execute("SELECT * FROM clients WHERE client_id=?", (cid,)).fetchone()
         return dict(r)
 

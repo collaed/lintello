@@ -309,7 +309,7 @@ A new score replaces the old one, also after an `ack` or a `replace` (use the ol
 
 ## 8a. Sharing between clients
 
-A free slot goes to the task with the highest score: mode first (`interactive` always, then `normal` before `idle` at equal priority), plus `priority` (0–100), plus 2 per hour of waiting (at most 60), minus up to 150 times the client's share of the calls started in the last hour (weighted: a client with weight 2 may use twice as much). In practice:
+A free slot goes to the task with the highest score: mode first (`interactive` always, then `normal` before `idle` at equal priority), plus `priority` (0–100), plus 2 per hour of waiting (at most 60), minus up to 150 times the client's share of the calls started in the last hour (weighted: a client with weight 2 may use twice as much; Lintello's own marks and exams have weight 0.05, about 2 % of a busy client's calls). In practice:
 
 * two clients with equal backlogs get half each, whoever submitted first and however many tasks each has;
 * a backlog that is more than a day old gets about 70 %, a new client about 30 %, moving to half each as the new tasks age;

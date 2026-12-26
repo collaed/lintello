@@ -1443,7 +1443,7 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
    "request_defaults": {
-    "reasoning_budget": 1000
+    "reasoning_budget": 300
    },
    "json_mode": true
   },

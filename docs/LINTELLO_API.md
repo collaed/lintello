@@ -288,6 +288,7 @@ A new score replaces the old one, also after an `ack` or a `replace` (use the ol
 * Marks are kept apart from your score (`GET /models/performance`, `by_kind.<kind>.judged`: mean 0–1 and number) and do not count for `min_quality`.
 * `GET /models/judged[?kind=&model=&limit=100]` lists the marks of your own answers one by one, newest first: `task_id`, `model`, `mark` (0–1), `flaws` (the judge's reason), `answer_chars`, `your_score`, `judged_by`, and for 7 days `answer`, the marked text itself, even if you have acknowledged or replaced the task. Tasks without `judge` keep no copy.
 * They decide who goes first once a model has 10 marks for the `kind`: its `fitness` is multiplied by its mark relative to the best marked model. A model with fewer marks counts as average. As before, this blocks nobody: when the better model is busy or out of quota, another one runs.
+* Check the marks against your own reference before you rely on them (`GET /models/judged`). For prose they are useful; for a structure-labelling task with block numbers they did not follow a reference at all (18 answers, correlation -0.16). Leave `judge` out for such kinds.
 * Answers with more than 60,000 characters of text around them are not marked. If no judge is free within a day, there is no mark.
 
 ## 8a. Sharing between clients

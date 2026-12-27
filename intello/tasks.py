@@ -1000,6 +1000,11 @@ class TaskStore:
                 return True
         return False
 
+    def _open(self, r, cand, now) -> bool:
+        """Could this candidate start even the smallest task of this mode now? One answer for all tasks of a pass."""
+        return any(self.gate.once(("open", cand.key, m), lambda: self.gate.check(cand, 0, m, now).allowed)
+                   for m in ("interactive" if m == "guarantee" else m for m in self.gate_modes(r, cand, now)))
+
     def static_ok(self, r, cand) -> bool:
         """Capability, tier, context, cost, filter and quality rules (not current quota)."""
         return self.gate.once(("static", r["task_id"], cand.key), lambda: self.removed_reason(r, cand) is None)
@@ -1071,7 +1076,7 @@ class TaskStore:
         now = self.clock() if now is None else now
         queued = self._queued(now) if queued is None else queued
         recent = self._recent_runs(now) if recent is None else recent
-        elig = [r for r in queued if self.static_ok(r, cand)]
+        elig = [r for r in queued if self._open(r, cand, now) and self.static_ok(r, cand)]
         if not elig:
             return None
         elig.sort(key=lambda r: (-round(self.effective_priority(r, now, recent)),

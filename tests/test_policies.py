@@ -1296,6 +1296,19 @@ def test_a_capped_client_gets_its_most_important_tasks_first():
     assert [r["key"] for r in e.store._queued(T0 + 1)] == ["high"]
 
 
+def test_a_pass_asks_a_closed_model_once_and_not_for_every_task():
+    """416 waiting tasks x 81 models, most of them held or used up: a pass took so long that one account got 27 calls a minute."""
+    e = env3()
+    for i in range(50):
+        e.submit(key=f"a{i}", mode="idle", prompt="x" * (100 + i))
+    e.gate.hold(cand(e, "big"), T0 + 86400, "429")
+    asked, real = [], e.store.removed_reason
+    e.store.removed_reason = lambda r, c: asked.append(c.model.name) or real(r, c)
+    with e.gate.one_pass():
+        assert e.store.next_for(cand(e, "big")) is None and not asked
+        assert e.store.next_for(cand(e, "small")) and asked
+
+
 def test_after_two_empty_answers_a_task_waits_for_a_proven_model():
     e = env3()
     for i in range(6):

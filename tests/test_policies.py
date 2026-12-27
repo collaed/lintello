@@ -1885,6 +1885,29 @@ def test_a_normal_task_waits_for_a_busy_model_only_when_the_free_one_is_known_to
     assert e.calls == runs
 
 
+def test_only_the_last_free_slot_waits_for_the_faster_model():
+    """NVIDIA, 2026-12-27 21:28: laguna, one call every 2 s and 5 s each, filled three slots; four stayed empty for minutes."""
+    reg = copy.deepcopy(REG3)
+    reg["models"]["mid"].update(provider="p1", accounts=["a1"])
+    reg["accounts"]["a1"]["max_concurrency"] = 4                           # idle work may use three of them
+    del reg["models"]["big"]
+    e = Env(env=ENV3, reg=reg)
+    for i in range(10):
+        e.perf.record("small", 100, "ok", 5.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 10.0, 5, f"m{i}", "write")
+    with e.gate._db() as c:                                                 # small may start again in 2 seconds
+        c.execute("INSERT INTO pacing (key, cap_interval, interval, last_call, last_change) VALUES ('a1/small', 10, 10, ?, ?)",
+                  (e.t[0] - 8, e.t[0]))
+    for i in range(4):
+        e.submit(kind="write", key=f"k{i}", mode="idle")
+    e.worker.busy["a1"] = 1
+    e.run(e.cycle())
+    assert e.calls == ["mid"]                                               # two are free: one is left for small
+    e.worker.busy["a1"] = 2
+    e.run(e.cycle())
+    assert e.calls == ["mid"]
+
+
 def test_two_free_slots_in_one_pass_both_go_to_the_much_faster_model():
     """A model starts one call per pass; the second slot went to the slow model instead of to the next pass."""
     reg = copy.deepcopy(REG3)

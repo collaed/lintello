@@ -33,7 +33,7 @@ PROMOTE_FRACTION = 0.10   # an idle task in the last 10 % of its lifetime is tre
 OWN_CLIENT, OWN_WEIGHT = "custodian", 0.05     # Lintello's own marks, exams and advice: about 2 % of a busy client's calls
 STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one normal call per N s per model
 SLOT_FACTOR = 1.5        # models that share an account's slots: one that is this much faster (and as good) takes the slot
-SOON_S = 2.5             # ... and the slot waits this long for it, when it is only between two paced calls
+SOON_S = 2.5             # ... and the last free slot waits this long for it, when it is only between two paced calls
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
 TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
@@ -1154,7 +1154,7 @@ class TaskStore:
                     and (self._fitness(a.model.name, r) or 0) > (self._fitness(b.model.name, r) or 0) - QUALITY_GAP)
 
     def faster_soon(self, a, b, r, now, begun: bool) -> bool:
-        """Model a is much faster than b and may take the task in a moment: leave it the slot that they share.
+        """Model a is much faster than b and may take the task in a moment: leave it the last slot that they share.
         `begun`: a has started a call in this pass and may take another in the next one."""
         if r["mode"] == "interactive" or a.model.name == b.model.name or not self.much_faster(a, b, r):
             return False

@@ -446,7 +446,8 @@ class Worker:
                     if any(o.account is acct and (r := s.next_for(o, now, waiting, recent)) and (
                             rank(r) > rank(row) or rank(r) == rank(row) and s.much_faster(o, cand, row)) for o in cands[i + 1:]):
                         continue
-                    if any(o.account is acct and s.faster_soon(o, cand, row, now, o.key in begun) for o in cands):
+                    last = self.busy.get(acct.name, 0) + 1 >= (acct.idle_slots if row["mode"] == "idle" else acct.max_concurrency)
+                    if last and any(o.account is acct and s.faster_soon(o, cand, row, now, o.key in begun) for o in cands):
                         continue
                     claimed = s.claim(row["task_id"], cand)
                     if claimed:

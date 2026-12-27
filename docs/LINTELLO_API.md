@@ -268,7 +268,7 @@ Plain HTTP APIs are declared in `config/models.json` under `upstreams` (base URL
 | `hardcover` | `/v1/graphql` | 1 s | none | **needs a key** (`HARDCOVER_API_KEY`); GraphQL queries only, a `mutation` is a `422` |
 | `munito-decisions` | `/inference/v1/systemone` | 200/min, about 6,400/day (measured with texts of 2,000 characters; resets 00:00 UTC) | none | decision model, about 0.2 s, but up to 30 s when Munito is overloaded (Lintello waits 90 s), see below |
 | `gemini-decisions` | `/v1beta/decisions` | 30/min, 1000/day | none | decision model, a second opinion; the pace is our own guess |
-| `cloudflare-embeddings` | `/embeddinggemma-2` | 60/min, 1000/day (our own ceilings) | none | texts to vectors, see below |
+| `cloudflare-embeddings` | `/embeddinggemma-2` | 60/min, 10,000/day (our own ceilings) | none | texts to vectors, see below |
 
 ```json
 {"upstream": "open-library", "kind": "isbn-lookup", "key": "isbn:9780140328721", "mode": "idle",

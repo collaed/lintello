@@ -2061,6 +2061,7 @@
   "munito-decisions": {
    "base_url": "https://api.munito.ai",
    "path_prefix": "/inference/v1/systemone",
+   "timeout_s": 90,
    "methods": [
     "POST"
    ],

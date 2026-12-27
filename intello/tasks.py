@@ -255,7 +255,7 @@ class TaskStore:
         return self._pins.get((r["client_id"], r["grp"])) if r["grp"] else None
 
     def _pin_unavailable(self, pin: str, now: float) -> bool:
-        cands = [c for c in self.reg.candidates(self.env) if c.model.name == pin]
+        cands = [c for c in self._cands() if c.model.name == pin]
         return not cands or all(self.gate.held_reason(c, now) in UNUSABLE or (self.canary and self.canary.blocked(c))
                                 for c in cands)
 
@@ -1035,7 +1035,7 @@ class TaskStore:
         if not ceil or r["context_tokens"] - out <= ceil:
             return False
         needs, mt = json.loads(r["needs"]), r["min_tier"]
-        for other in self.reg.candidates(self.env):
+        for other in self._cands():
             if other.model.name == cand.model.name or other.model.name in json.loads(r["excluded_models"]):
                 continue
             if not self.reg.capable(needs, mt, r["context_tokens"], r["max_cost_usd"], out, r["min_context"],
@@ -1049,13 +1049,17 @@ class TaskStore:
                 return True
         return False
 
+    def _cands(self) -> list:
+        """All candidates with a key. One matcher pass asks some 350 times, and every key is looked up in the environment."""
+        return self.gate.once(("cands",), lambda: self.reg.candidates(self.env))
+
     def lowest_tier(self, r) -> int:
         return self.gate.once(("tier", r["task_id"]), lambda: self._lowest_tier(r))
 
     def _lowest_tier(self, r) -> int:
         cands = self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],
                                  json.loads(r["output"])["max_tokens"], r["min_context"],
-                                 cands=self.reg.candidates(self.env))
+                                 cands=self._cands())
         return self.reg.cheapest_tier(cands)
 
     def next_for(self, cand, now=None, queued=None, recent=None) -> dict | None:
@@ -1090,7 +1094,7 @@ class TaskStore:
         if now - r["queued_at"] >= wait or self._pin_unavailable(pin, now):
             return False
         # only worth waiting for a pinned model that could serve this task and has a slot before the wait ends
-        for c in self.reg.candidates(self.env):
+        for c in self._cands():
             if c.model.name == pin and self.removed_reason(r, c) is None:
                 d = self.gate.check(c, r["context_tokens"], self.gate_modes(r, c, now)[0], now)
                 if d.allowed or d.wait_until is None or d.wait_until <= r["queued_at"] + wait:
@@ -1120,7 +1124,7 @@ class TaskStore:
         mine = self.perf.latency(cand.model.name)
         if not mine:
             return False
-        for other in self.reg.candidates(self.env):
+        for other in self._cands():
             if other.model.name == cand.model.name or not self.static_ok(r, other):
                 continue
             lat = self.perf.latency(other.model.name)
@@ -1154,7 +1158,7 @@ class TaskStore:
             if explores(r["task_id"]):
                 return False             # no evidence yet: some tasks try it, or it could never prove itself
             mine = UNTESTED
-        for other in self.reg.candidates(self.env):
+        for other in self._cands():
             if other.model.kind != "llm" or other.model.name == cand.model.name:
                 continue
             fit = self._fitness(other.model.name, r)
@@ -1182,7 +1186,7 @@ class TaskStore:
         good = lambda c: (self._fitness(c.model.name, r) or 0) >= UNTESTED
         if good(cand):
             return False
-        for other in self.reg.candidates(self.env):
+        for other in self._cands():
             if other.model.name != cand.model.name and good(other) and self.static_ok(r, other):
                 d = self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now)
                 if d.allowed or (d.wait_until and d.wait_until <= now + 3600):

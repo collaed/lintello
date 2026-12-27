@@ -618,10 +618,12 @@ class Worker:
     async def run_forever(self):
         self.store.requeue_running()
         self.last_pass = self.store.clock()
-        last_purge = 0.0
+        last_purge = took = 0.0
         while not self._stop:
+            began = time.monotonic()
             try:
                 await self.tick()
+                took = time.monotonic() - began
                 await self.deliver_due()
                 self.last_pass = self.store.clock()
                 if not self._probing:                  # never let a slow provider block matching
@@ -636,7 +638,7 @@ class Worker:
                 log.warning("worker pass failed", exc_info=True)
             try:
                 await asyncio.wait_for(self.wake.wait(), TICK_S)
-                await asyncio.sleep(WAKE_GAP_S)
+                await asyncio.sleep(max(WAKE_GAP_S, took))      # one thread: the API gets as much of it as the matcher
             except asyncio.TimeoutError:
                 pass
             self.wake.clear()

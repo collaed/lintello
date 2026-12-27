@@ -27,6 +27,7 @@ from .quota import parse_duration
 from .tasks import BACKOFF_S
 
 TICK_S = float(os.environ.get("INTELLO_TASK_TICK", "2"))
+OBJECTS = 5                      # after this many objects in a row a kind of task is taken to want one (json_mode)
 WAKE_GAP_S = 0.2                 # at most five passes a second
 STALLED_S = 60.0                 # no complete pass for this long: /ping and /health say so
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
@@ -134,6 +135,7 @@ class Worker:
         self.http_transport = None      # httpx transport for upstream calls (tests)
         self.busy: dict[str, int] = {}
         self.headroom: dict[str, int] = perf.headroom() if perf else {}      # model -> extra max_tokens, learned from empty or starved answers
+        self.objects: dict[tuple, int] = {}      # (client, kind) -> JSON answers in a row that were objects, though no one demanded it
         self._tasks: set = set()
         self.wake = asyncio.Event()     # a new task or a free slot: do not wait for the next pass
         self._last_waste: dict[str, float] = {}
@@ -293,7 +295,8 @@ class Worker:
                 t0 = time.monotonic()
                 extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
                 if cand.model.json_mode and out["format"] == "json" and (
-                        (out.get("schema") or {}).get("type") == "object" or (res and not out.get("schema") and _starts_object(res.content))):
+                        (out.get("schema") or {}).get("type") == "object" or not out.get("schema") and (
+                            self.objects.get((row["client_id"], row["kind"]), 0) >= OBJECTS or res and _starts_object(res.content))):
                     extra["json_mode"] = True
                 cap = min(out["max_tokens"] + max(room, self.headroom.get(cand.model.name, 0)) + more,
                           max(out["max_tokens"], cand.model.max_output_tokens))
@@ -313,6 +316,9 @@ class Worker:
                            out["format"] == "text" else "ok" if ok else "invalid_output", lat, res.output_tokens,
                            len(strip_reasoning(res.content).strip()), None if ok else parsed)
                 if ok:
+                    if out["format"] == "json" and not out.get("schema") and row["kind"] != "default" and "json_mode" not in extra:
+                        k = (row["client_id"], row["kind"])
+                        self.objects[k] = self.objects.get(k, 0) + 1 if isinstance(parsed["json"], dict) else 0
                     s.complete(tid, parsed, {"input_tokens": res.input_tokens, "output_tokens": res.output_tokens,
                                              **({"truncated": True} if res.cut else {})}, cand.model.name)
                     if self.judge:

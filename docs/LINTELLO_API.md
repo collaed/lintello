@@ -133,7 +133,7 @@ A field Lintello does not know (a typo, or a newer field) does not fail the task
 
 Resubmitting after an ack: an acked task keeps its `key`, so a client that wants the result again sends the same payload with `replace: true` (a `200` returns the stored result only if it is still within retention).
 
-`json` is available on every text model because Lintello enforces it itself (validate, retry once), not because every provider has a JSON mode.
+`json` is available on every text model because Lintello enforces it itself (validate, retry once), not because every provider has a JSON mode. Where a model has one, Lintello uses it when your `schema` says `"type": "object"`, or, without a schema, once five answers in a row for the same `kind` were objects. It prevents broken quotes, so fewer answers have to be asked again, but it can only return an object: state `"type": "array"` in the schema if you want a list.
 
 **Result object** (poll, feed and callback share it):
 

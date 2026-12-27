@@ -1633,6 +1633,30 @@ def test_json_mode_is_used_for_objects_only_and_on_the_retry_of_a_broken_object(
     assert run("d", {"schema": {"type": "array"}}, '[1]') == ("done", [False])
 
 
+def test_a_kind_whose_answers_are_always_objects_gets_json_mode_from_the_first_call():
+    """BrainyTiger, topic_claims: 21 of 60 answers had unescaped quotes; with json mode 10 of 10 were valid, without it 6."""
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["json_mode"] = True
+    seen, answer = [], ['{"a": 1}']
+
+    async def caller(c, messages, max_tokens, **kw):
+        seen.append(kw.get("json_mode", False))
+        return llmcall.CallResult(answer[0], 10, 5, {})
+    e = Env(env=ENV3, reg=r, caller=caller)
+
+    def ask(kind, **output):
+        e.submit(key=f"k{len(seen)}", kind=kind, mode="interactive", models=["small"], output={"format": "json", "max_tokens": 50, **output})
+        e.run(e.cycle())
+        e.t[0] += 5
+        return seen[-1]
+    assert [ask("claims") for _ in range(6)] == [False] * 5 + [True]
+    assert not ask("claims", schema={"type": "array"}) and not ask("other")     # a schema decides; each kind for itself
+    answer[0] = "[1]"
+    assert not ask("lists")
+    answer[0] = '{"a": 1}'
+    assert [ask("default") for _ in range(6)] == [False] * 6                    # no kind given: may be anything
+
+
 def test_the_replacement_of_an_answer_scored_as_bad_goes_to_another_model():
     e = env3()
     cid = e.client["client_id"]

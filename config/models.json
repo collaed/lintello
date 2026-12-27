@@ -259,15 +259,9 @@
      "amount": 30,
      "mode": "rolling",
      "per": "minute"
-    },
-    {
-     "unit": "requests",
-     "amount": 20000,
-     "mode": "rolling",
-     "per": "day"
     }
    ],
-   "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 30 a minute and 20000 a day are our own ceilings (no 429 in 7,575 calls in 24 hours, at most 28 in a minute, 2026-12-26)"
+   "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 30 a minute is our own ceiling (no 429 in 17,900 calls in 24 hours, 2026-12-27)"
   },
   "kilo": {
    "provider": "kilo",

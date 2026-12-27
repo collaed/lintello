@@ -139,6 +139,22 @@ def fill(e, model, n, mark=None, score=0.97):
             e.perf.judge(t, mark)
 
 
+def test_a_model_with_plenty_of_recent_marks_gets_no_more_for_now():
+    """232 of 258 waiting checks were for models with 63 to 265 marks, while a new one had none."""
+    e = make()
+    fill(e, "small", 60, mark=0.8)
+    e.submit(judge={"sample": 0.1}, models=["small"], kind="write")
+    e.submit(judge={"sample": 0.1}, models=["small"], kind="other", key="b")        # per kind
+    for _ in range(5):
+        e.run(e.cycle())
+    assert len(e.asked) == 1
+    e.t[0] += 4 * 86400                                                 # the marks grow old: the model may have changed
+    e.submit(judge={"sample": 0.1}, models=["small"], kind="write", key="c")
+    for _ in range(5):
+        e.run(e.cycle())
+    assert len(e.asked) == 2
+
+
 def test_marks_rank_models_that_the_clients_score_cannot_tell_apart():
     e = make()
     fill(e, "small", 20, 0.61)

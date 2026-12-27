@@ -107,6 +107,10 @@ class Perf:
         """The mark (0-1) of a strong model for the answer to this task (judge.py), kept apart from the client's score."""
         return self.feedback(task_id, mark, "judged")
 
+    def marks(self, model: str, kind: str, days: float) -> int:
+        with self._db() as c:
+            return c.execute("SELECT COUNT(judged) FROM runs WHERE model=? AND kind=? AND ts>?", (model, kind, self.clock() - days * 86400)).fetchone()[0]
+
     def feedback(self, task_id: str, score: float, column: str = "score") -> int:
         with self._db() as c:
             # the answer came from the last good run; earlier ones (maybe another model's) did not earn the score

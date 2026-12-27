@@ -263,11 +263,12 @@ class Gate:
 
     def failed(self, cand, retry_after=None, reason="429", now=None):
         """The service pushed back: cool down, and learn a safe pace below the one that failed. A model's server error
-        or timeout teaches no pace: over 1,700 calls they were no more frequent when we called faster."""
+        or timeout teaches no pace: over 1,700 calls they were no more frequent when we called faster. Nor does that of a
+        plain API with a stated rate per minute, only that of one whose pace is our guess."""
         now = self.clock() if now is None else now
-        ours = reason == "429" or cand.key.startswith("up:")
-        calls = self.recent_calls(cand, now) if ours else []
         per_min = min((r.amount for r, _ in self._rules(cand) if r.unit == "requests" and r.mode == "rolling" and r.window_s == 60), default=0)
+        ours = reason == "429" or cand.key.startswith("up:") and not per_min
+        calls = self.recent_calls(cand, now) if ours else []
         if retry_after and len(calls) <= per_min / 2:
             calls, ours = [], False     # far below the known rate: another user of the key, not our pace; just wait as told
         return self.pacer.failure(cand.key, calls, retry_after, reason, now, ours)

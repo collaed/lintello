@@ -292,3 +292,20 @@ def test_a_server_error_of_a_plain_api_still_teaches_a_slower_pace():
         e.t[0] += 5
     e.gate.failed(lib, None, "HTTP 503")
     assert e.gate.pacer.state(lib.key)["safe_interval_s"]
+
+
+def test_a_timeout_of_a_service_that_states_its_rate_teaches_no_slower_pace():
+    """Munito: 66 calls a minute ran without a failure, and its outages came at 2 to 8 a minute; the learned pace then
+    let 2 a minute through for 40 minutes."""
+    e = make(lambda r: httpx.Response(200, json={}),
+             lib={"limits": [{"unit": "requests", "amount": 200, "per": "minute", "mode": "rolling"}]})
+    lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))
+    for reason in ("timeout", "timeout", "HTTP 503"):
+        for _ in range(4):
+            e.gate.record(lib, 0, "idle")
+            e.t[0] += 5
+        e.gate.failed(lib, None, reason)
+    state = e.gate.pacer.state(lib.key)
+    assert state["state"] == "cooling" and not state["safe_interval_s"]
+    e.gate.failed(lib, None, "429")                                     # "too many requests" still does
+    assert e.gate.pacer.state(lib.key)["safe_interval_s"]

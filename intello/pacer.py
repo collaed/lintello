@@ -127,7 +127,9 @@ class Pacer:
             if retry_after:             # trusted once; if the first call after it fails too, it was wrong ("retry in 1 s", for hours)
                 cool = max(retry_after, back(in_a_row - 1) if in_a_row > 1 else 0)
             else:
-                cool = back(fails)
+                # a busy service that refuses now and then answers in between: only refusals in a row make the pause longer.
+                # Other failures cost a slot and time, so all of them count
+                cool = back(in_a_row if reason == "429" and not pace else fails)
             until = now + cool
             c.execute("""INSERT INTO pacing (key, fails, streak, cooldown_until, fail_interval, cap_interval, interval,
                 last_call, last_change, reason, in_a_row) VALUES (?,?,?,?,?,?,?,?,?,?,?)

@@ -357,3 +357,23 @@ def test_a_refusal_at_a_pace_that_was_fine_an_hour_ago_teaches_no_slower_one():
     calls(20, 2)                                                        # as fast as ever before: now it may well be us
     e.gate.failed(lib, None, "429")
     assert e.gate.pacer.state(lib.key)["safe_interval_s"]
+
+
+def test_a_busy_service_that_refuses_now_and_then_is_asked_again_soon():
+    """nemotron-3.5-super-vl: nine refusals in 75 minutes with good answers between them ended in a pause of 64 minutes."""
+    e = make(lambda r: httpx.Response(200, json={}), lib={})
+    lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))
+    for _ in range(20):
+        e.gate.record(lib, 0, "idle")
+        e.t[0] += 3
+    e.t[0] += 600
+    for _ in range(9):
+        e.gate.record(lib, 0, "idle")
+        e.gate.succeeded(lib)
+        e.t[0] += 5
+        pause = e.gate.failed(lib, None, "429") - e.t[0]
+        assert pause < 40
+        e.t[0] += pause + 1
+    e.gate.failed(lib, None, "429")                                     # but refused again at once: longer each time
+    e.t[0] += 70
+    assert e.gate.failed(lib, None, "429") - e.t[0] > 100

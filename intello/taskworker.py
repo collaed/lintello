@@ -439,6 +439,8 @@ class Worker:
                     if any(o.account is acct and (r := s.next_for(o, now, waiting, recent)) and (
                             rank(r) > rank(row) or rank(r) == rank(row) and s.much_faster(o, cand, row)) for o in cands[i + 1:]):
                         continue
+                    if any(o.account is acct and s.faster_soon(o, cand, row, now) for o in cands):
+                        continue
                     claimed = s.claim(row["task_id"], cand)
                     if claimed:
                         queued = [q for q in queued if q["task_id"] != row["task_id"]]

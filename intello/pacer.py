@@ -137,7 +137,8 @@ class Pacer:
                 fail_interval=excluded.fail_interval, cap_interval=excluded.cap_interval, interval=excluded.interval,
                 last_call=excluded.last_call, last_change=excluded.last_change, reason=excluded.reason,
                 in_a_row=excluded.in_a_row""",
-                      (key, fails, 0, until, failed_at or (r["fail_interval"] if r else None), cap, cap * SLOW_START if cap else None, 0, until, reason, in_a_row))
+                      (key, fails, 0, until, failed_at or (r["fail_interval"] if r else None), cap, cap * SLOW_START if cap else None, 0,
+                       until if pace or not prev_cap else r["last_change"], reason, in_a_row))     # only our pace restarts RELAX_S
         return until
 
     def started(self, key: str, now=None):

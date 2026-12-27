@@ -1818,6 +1818,53 @@ def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
     assert first(slow=40.0, fast_ok=7) == "small"                          # faster but worse
 
 
+def test_a_shared_slot_waits_a_moment_for_the_much_faster_model_between_two_paced_calls():
+    """NVIDIA, 2026-12-27: with 2 s between its calls the main model lost half the slots to one that needs twice as long."""
+    reg = copy.deepcopy(REG3)
+    reg["models"]["mid"].update(provider="p1", accounts=["a1"])           # small and mid share the one slot of a1
+    del reg["models"]["big"]
+
+    def ran(wait, mode="idle", **kw):
+        e = Env(env=ENV3, reg=reg)
+        for i in range(10):
+            e.perf.record("small", 100, "ok", 30.0, 5, f"s{i}", "write")
+            e.perf.record("mid", 100, "ok", 10.0, 5, f"m{i}", "write")
+        with e.gate._db() as c:                                             # mid may start again in `wait` seconds
+            c.execute("INSERT INTO pacing (key, cap_interval, interval, last_call, last_change) VALUES ('a1/mid', 10, 10, ?, ?)",
+                      (e.t[0] - 10 + wait, e.t[0]))
+        e.submit(kind="write", key=None, mode=mode, **kw)
+        e.run(e.cycle())
+        early = list(e.calls)
+        e.t[0] += wait + 0.1
+        e.run(e.cycle())
+        return early, e.calls
+    assert ran(2) == ([], ["mid"])
+    assert ran(6)[0] == ["small"]                                          # too long: the slot does not stay empty
+    assert ran(2, models=["small"])[0] == ["small"]                        # a task that the faster model may not take
+    assert ran(2, mode="interactive")[0] != []
+
+
+def test_a_passing_server_error_does_not_prolong_a_learned_pace():
+    e = env3()
+    small = cand(e, "small")
+    for _ in range(7):
+        e.gate.record(small, 10, "idle")
+        e.t[0] += 5
+    e.t[0] = e.gate.failed(small, None, "429") + 1
+    cap = e.gate.pacer.state(small.key)["safe_interval_s"]
+    begun = e.t[0]
+    for _ in range(40):
+        e.gate.succeeded(small)
+    e.t[0] = begun + 600
+    e.t[0] = e.gate.failed(small, None, "HTTP 502") + 1                 # says nothing about our pace
+    assert e.gate.pacer.state(small.key)["safe_interval_s"] == cap
+    for _ in range(40):
+        e.gate.succeeded(small)
+    e.t[0] = begun + 901                                                  # 15 minutes after the refusal, not after the error
+    e.gate.check(small, 10, "idle")
+    assert e.gate.pacer.state(small.key)["safe_interval_s"] < cap
+
+
 def test_a_model_that_only_times_out_on_a_kind_goes_last_for_a_day():
     e = env3()
     fit = lambda kind: (e.perf._fit.clear(), e.perf.fitness("small", kind))[1]

@@ -374,6 +374,11 @@ def test_a_busy_service_that_refuses_now_and_then_is_asked_again_soon():
         pause = e.gate.failed(lib, None, "429") - e.t[0]
         assert pause < 40
         e.t[0] += pause + 1
-    e.gate.failed(lib, None, "429")                                     # but refused again at once: longer each time
-    e.t[0] += 70
-    assert e.gate.failed(lib, None, "429") - e.t[0] > 100
+    until = e.gate.failed(lib, None, "429")
+    for _ in range(6):                                                  # the other calls under way are refused with it
+        e.t[0] += 1
+        assert e.gate.failed(lib, None, "429") == until
+    for longer in (50, 100):                                            # but refused again after each pause: longer each time
+        e.t[0] = until + 1
+        until = e.gate.failed(lib, None, "429")
+        assert until - e.t[0] > longer

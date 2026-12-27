@@ -494,6 +494,21 @@ def test_learned_ceiling_found_below_declared_window():
     assert rep["effective_context"] == c < rep["declared_context_window"]
 
 
+def test_good_answers_and_scores_do_not_make_every_ceiling_be_worked_out_again():
+    e = Env()
+    seen, real = [], e.perf._compute
+    e.perf._compute = lambda m: seen.append(m) or real(m)
+    look = lambda: [e.perf.ceiling(m) for m in ("small", "big")] and len(seen)
+    assert look() == 2
+    e.perf.record("small", 100, "ok", 1, 50, "tsk_1", "write")
+    e.perf.feedback("tsk_1", 0.9)
+    assert look() == 2
+    e.perf.feedback("tsk_1", 0.2)                                       # a bad score counts at once, for its own model
+    assert look() == 3 and seen[-1] == "small"
+    e.perf.record("big", 100, "overflow", None, 0, "tsk_2", "write")
+    assert look() == 4 and seen[-1] == "big"
+
+
 def test_overflow_is_a_hard_cap_and_ceiling_redirects_tasks():
     e = Env()
     e.perf.record("big", 79000, "overflow")

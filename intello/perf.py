@@ -70,7 +70,13 @@ class Perf:
             c.execute("INSERT INTO runs (ts, model, task_id, kind, input_tokens, output_tokens, latency_s, outcome, chars, detail) "
                       "VALUES (?,?,?,?,?,?,?,?,?,?)",
                       (self.clock(), model, task_id, kind, int(input_tokens), output_tokens, latency_s, outcome, chars, detail and str(detail)[:300]))
-        self._cache.pop(model, None)
+        self._forget(model, kind, good=outcome == "ok")
+
+    def _forget(self, model, kind, good: bool):
+        """Drop the kept figures that one run or score changes. Not the ceiling after a good one: that can only raise it, which
+        may come a minute late, and working it out for every answer of a busy model kept the service at 100 % of a core."""
+        if not good:
+            self._cache.pop(model, None)
         for k in [k for k in self._fit if k[:2] == (model, kind)]:
             self._fit.pop(k, None)
 
@@ -104,11 +110,14 @@ class Perf:
     def feedback(self, task_id: str, score: float, column: str = "score") -> int:
         with self._db() as c:
             # the answer came from the last good run; earlier ones (maybe another model's) did not earn the score
-            n = c.execute(f"UPDATE runs SET {column}=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome IN ('ok','truncated'))",
-                          (float(score), task_id)).rowcount
-        self._cache.clear()
-        self._fit.clear()
-        return n
+            hit = c.execute(f"UPDATE runs SET {column}=? WHERE id=(SELECT MAX(id) FROM runs WHERE task_id=? AND outcome IN ('ok','truncated')) "
+                            "RETURNING model, kind", (float(score), task_id)).fetchall()
+        for r in hit:
+            self._forget(r["model"], r["kind"], good=column == "judged" or score >= 0.5)
+            if column == "judged":                              # a mark moves the standing of every model of the kind
+                for k in [k for k in self._fit if r["kind"] in k[:2]]:
+                    self._fit.pop(k, None)
+        return len(hit)
 
     def _rows(self, model):
         with self._db() as c:

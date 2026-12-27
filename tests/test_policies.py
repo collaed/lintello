@@ -1868,6 +1868,23 @@ def test_a_shared_slot_waits_a_moment_for_the_much_faster_model_between_two_pace
     assert ran(2, mode="interactive")[0] != []
 
 
+@pytest.mark.parametrize("weak,runs", [(True, []), (False, ["mid"])])
+def test_a_normal_task_waits_for_a_busy_model_only_when_the_free_one_is_known_to_be_weaker(weak, runs):
+    """A new kind of task: one model had answered it, and 20 free ones without a record left it waiting for that one for 2 minutes."""
+    e = env3()
+    for i in range(10):
+        e.perf.record("small", 100, "ok", 5.0, 5, f"s{i}", "claims")
+        if weak:
+            e.perf.record("mid", 100, "ok" if i < 6 else "invalid_output", 5.0, 5, f"m{i}", "claims")
+    e.worker.busy["a1"] = 1                                                 # small is busy with a long call
+    i = 0
+    while tasks.explores((t := e.submit(kind="claims", mode="normal", models=["small", "mid"], key=f"k{i}")[1])["task_id"]):
+        e.store.cancel(e.client["client_id"], t["task_id"])                 # one task in five tries a new model anyway
+        i += 1
+    e.run(e.cycle())
+    assert e.calls == runs
+
+
 def test_two_free_slots_in_one_pass_both_go_to_the_much_faster_model():
     """A model starts one call per pass; the second slot went to the slow model instead of to the next pass."""
     reg = copy.deepcopy(REG3)

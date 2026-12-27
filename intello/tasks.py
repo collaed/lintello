@@ -1159,7 +1159,7 @@ class TaskStore:
         if r["mode"] == "interactive" or a.model.name == b.model.name or not self.much_faster(a, b, r):
             return False
         d = self.gate.check(a, r["context_tokens"], self.gate_modes(r, a, now)[0], now)
-        return (begun or not d.allowed and bool(d.wait_until) and d.wait_until - now <= SOON_S) and self.static_ok(r, a)
+        return (begun or not d.allowed and bool(d.wait_until) and 0 < d.wait_until - now <= SOON_S) and self.static_ok(r, a)
 
     def _outclassed(self, r, cand, now) -> bool:
         """Step aside when another model that is free right now has clearly better results for this kind of task
@@ -1170,6 +1170,7 @@ class TaskStore:
         if r["mode"] == "interactive" and now - r["queued_at"] >= SLOW_GRACE_S:
             return False
         mine = self._fitness(cand.model.name, r)
+        tested = mine is not None
         if mine is None:
             if explores(r["task_id"]):
                 return False             # no evidence yet: some tasks try it, or it could never prove itself
@@ -1181,10 +1182,10 @@ class TaskStore:
             if fit is None and mine == 0:
                 fit = 1.0                # untested beats never worked
             steps = max(0, TIERS[other.model.tier] - TIERS[cand.model.tier])
-            # a model that mostly fails this kind, or for a normal task is clearly weaker, also waits a little for a good
-            # one that is only busy with another call
+            # a model that mostly fails this kind, or for a normal task is known to be clearly weaker, also waits a little for
+            # a good one that is only busy with another call (one without a record does not: a new kind would have one model)
             patient = (UNTESTED <= (fit or 0) and (mine < UNTESTED and r["mode"] != "interactive"
-                                                   or r["mode"] == "normal" and fit - mine >= PIN_GAP)
+                                                   or r["mode"] == "normal" and tested and fit - mine >= PIN_GAP)
                        and now - max(r["queued_at"], r["retry_at"]) < BUSY_GRACE_S)
             # an `other` that would itself step aside for a faster model (_outpaced) is not worth waiting for
             if (fit is not None and fit - mine >= QUALITY_GAP * (1 + steps) and (patient or self.slot_free(other, r["mode"] == "idle"))

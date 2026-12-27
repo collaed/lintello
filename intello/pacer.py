@@ -109,6 +109,8 @@ class Pacer:
         observed = max((calls[-1] - calls[0]) / (len(calls) - 1), 0.05) if len(calls) >= 2 else None
         with self._db() as c:
             r = self._get(c, key)
+            if r and now < r["cooldown_until"] and reason != "429":     # was under way when the pause began: the same trouble
+                return r["cooldown_until"]
             if reason == "timeout" and not (r and (r["fails"] or r["in_a_row"])):      # one hung call: remember it, nothing more
                 c.execute("INSERT INTO pacing (key, fails, streak, cooldown_until, last_call, last_change, reason, in_a_row) VALUES "
                           "(?,0,0,0,0,?,?,1) ON CONFLICT(key) DO UPDATE SET in_a_row=1, reason=excluded.reason", (key, now, reason))

@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from test_tasks import Env  # noqa: E402
+from test_tasks import Env, T0  # noqa: E402
 from test_policies import ENV3, REG3  # noqa: E402
 from intello import capacity, registry, tasks, taskworker  # noqa: E402
 
@@ -304,8 +304,35 @@ def test_a_timeout_of_a_service_that_states_its_rate_teaches_no_slower_pace():
         for _ in range(4):
             e.gate.record(lib, 0, "idle")
             e.t[0] += 5
-        e.gate.failed(lib, None, reason)
+        e.t[0] = max(e.t[0], e.gate.failed(lib, None, reason) + 1)
     state = e.gate.pacer.state(lib.key)
-    assert state["state"] == "cooling" and not state["safe_interval_s"]
+    assert state["failures"] and not state["safe_interval_s"]
+    for _ in range(4):
+        e.gate.record(lib, 0, "idle")
+        e.t[0] += 5
     e.gate.failed(lib, None, "429")                                     # "too many requests" still does
     assert e.gate.pacer.state(lib.key)["safe_interval_s"]
+
+
+def test_an_overloaded_service_costs_the_task_no_attempt():
+    """Munito answered 529 for 20 minutes: a title check had used up its three attempts after six."""
+    busy = [True]
+    e = make(lambda r: httpx.Response(529 if busy[0] else 200, json={}), lib={})
+    tid = ask(e)["task_id"]
+    for _ in range(6):
+        e.run(e.cycle())
+        assert e.store.row(tid)["status"] == "queued"
+        e.t[0] += 3700
+    busy[0] = False
+    e.run(e.cycle())
+    assert e.store.row(tid)["status"] == "done" and len(e.seen) == 7
+
+
+def test_calls_that_fail_together_make_one_pause():
+    e = make(lambda r: httpx.Response(200, json={}), lib={})
+    lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))
+    first = e.gate.failed(lib, None, "HTTP 529")
+    e.t[0] += 3                                                         # the second call was under way when the pause began
+    assert e.gate.failed(lib, None, "HTTP 529") == first and e.gate.pacer.state(lib.key)["failures"] == 1
+    e.t[0] = first + 1
+    assert e.gate.failed(lib, None, "HTTP 529") - e.t[0] > 1.5 * (first - T0)   # a new failure after it does double it

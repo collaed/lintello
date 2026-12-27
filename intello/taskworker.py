@@ -252,6 +252,8 @@ class Worker:
             return s.retry_later(tid, 0, count_attempt=False)
         if status >= 500:
             self.gate.failed(cand, None, f"HTTP {status}")
+            if status == 529 and mode != "interactive":         # overloaded: the task waits (some sites answer a bad request with 503)
+                return s.retry_later(tid, 0, count_attempt=False)
             return self._attempt_failed(tid, "provider_error", f"upstream HTTP {status}")
         self.gate.record(cand, 1, mode, h)       # provider-counted, including 4xx answers
         self.gate.succeeded(cand)

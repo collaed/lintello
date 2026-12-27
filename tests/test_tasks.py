@@ -586,7 +586,10 @@ def test_http_roundtrip():
     assert next(m for m in ms if m["name"] == "big")["effective_context"] == 100000
     assert c.get("/api/v1/models?available=true").json()["count"] == 2
     assert c.get("/api/v1/models/performance?model=big").json()["models"][0]["declared_context_window"] == 100000
-    assert c.get("/api/v1/tasks/events?since=0", headers=h).json()["events"]
+    evs = c.get("/api/v1/tasks/events?since=0", headers=h).json()
+    assert evs["events"]
+    now = c.get("/api/v1/tasks/events?since=latest", headers=h).json()   # a new reader need not replay the history
+    assert now == {"events": [], "cursor": evs["cursor"]}
     assert c.patch(f"/api/v1/tasks/{tid}", json={"priority": 90}, headers=h).json()["priority"] == 90
     assert c.delete(f"/api/v1/tasks/{tid}", headers=h).json()["status"] == "cancelled"
     assert c.post("/api/v1/tasks/batch", json={"tasks": [BODY, {"nope": 1}]}, headers=h).json()["results"][1]["http_status"] == 422

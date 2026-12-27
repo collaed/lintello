@@ -753,6 +753,10 @@ class TaskStore:
                 last = r["id"]
         return {"answers": out, "next": None}
 
+    def last_event(self, client_id: str) -> int:
+        with self._db() as c:
+            return c.execute("SELECT COALESCE(MAX(seq),0) FROM events WHERE client_id=?", (client_id,)).fetchone()[0]
+
     def events_since(self, client_id: str, cursor: int = 0, limit: int = 100) -> dict:
         with self._db() as c:
             rows = c.execute("SELECT seq, body FROM events WHERE client_id=? AND seq>? ORDER BY seq LIMIT ?",
@@ -1002,12 +1006,13 @@ class TaskStore:
 
     def removed_reason(self, r, cand) -> str | None:
         """Why this task can never run on this candidate (None = it can). Used by the matcher, validate and explain."""
-        m, out = cand.model, json.loads(r["output"])["max_tokens"]
-        if cand.model.name in json.loads(r["excluded_models"]):
+        if r["excluded_models"] != "[]" and cand.model.name in json.loads(r["excluded_models"]):
             return "excluded_for_task"
-        why = self.reg.filter_reason(self._filters(r), cand) or (self.canary and self.canary.blocked(cand))
+        why = self.gate.once(("filters", r["filters"], cand.key), lambda: (          # the same for hundreds of waiting tasks
+            self.reg.filter_reason(self._filters(r), cand) or (self.canary and self.canary.blocked(cand))))
         if why:
             return why
+        out = json.loads(r["output"])["max_tokens"]
         if r["affinity"] == "require" and self._pin(r) not in (None, cand.model.name):
             return "affinity_pin"
         if not self.reg.capable(json.loads(r["needs"]), r["min_tier"], r["context_tokens"], r["max_cost_usd"],

@@ -87,8 +87,10 @@ async def submit_batch(request: Request):
 
 @router.get("/tasks/events")
 async def events(request: Request, since: str = "0", wait: float = 0, limit: int = 100):
-    """Pull feed. Pass back the returned cursor; long-polls up to `wait` seconds (max 30)."""
+    """Pull feed. Pass back the returned cursor; long-polls up to `wait` seconds (max 30). since=latest: only the cursor to go on from."""
     c = _client(request)
+    if since == "latest":
+        return {"events": [], "cursor": str(_store().last_event(c["client_id"]))}
     try:
         cursor = int(since or 0)
     except ValueError:
@@ -97,7 +99,7 @@ async def events(request: Request, since: str = "0", wait: float = 0, limit: int
     while True:
         out = _store().events_since(c["client_id"], cursor, limit)
         if out["events"] or _store().clock() >= deadline:
-            return out
+            return JSONResponse(out)               # plain JSON already: FastAPI's own conversion took most of the time
         if state["worker"].paused():               # a restart is near: end the poll properly instead of being cut off
             await asyncio.sleep(0.5)
             return out

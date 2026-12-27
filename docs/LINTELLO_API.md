@@ -72,7 +72,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `GET /tasks/{id}` | status and result |
 | `GET /tasks?status=&kind=&since=&limit=` | list yours (no results; reconcile after downtime) |
 | `GET /answers?kind=&key=&below=&since=&before=&limit=` | who answered what, without the text: `task_id`, `kind`, `key`, `model`, `score`, `at`, newest first. Acknowledged and replaced tasks are included, so you can find a wrong score and send a new one. `below=0.5` lists only your poor scores; without `since` it covers the last 24 hours; pass `next` as `before` for the next page |
-| `GET /tasks/events?since=<cursor>&wait=30&limit=100` | pull feed (long poll) |
+| `GET /tasks/events?since=<cursor>&wait=30&limit=100` | pull feed (long poll); `limit` up to 500. `since=latest` returns only the cursor of the newest event, at once: start there if you keep no cursor, before you send your first task. `since=0` replays 14 days, which can be more than 100,000 events |
 | `PATCH /tasks/{id}` | change `priority`, `mode`, `not_before`, `expires_at` while queued |
 | `DELETE /tasks/{id}` | cancel a queued task (`409` if running) |
 | `POST /tasks/{id}/ack` · `POST /tasks/ack` | "result stored": Lintello deletes the result text (a marked answer stays readable next to its mark for 7 days, section 8) |

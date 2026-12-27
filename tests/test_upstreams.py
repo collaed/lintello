@@ -307,6 +307,7 @@ def test_a_timeout_of_a_service_that_states_its_rate_teaches_no_slower_pace():
         e.t[0] = max(e.t[0], e.gate.failed(lib, None, reason) + 1)
     state = e.gate.pacer.state(lib.key)
     assert state["failures"] and not state["safe_interval_s"]
+    e.t[0] += 7 * 3600                                                  # no recent proof that this pace is fine
     for _ in range(4):
         e.gate.record(lib, 0, "idle")
         e.t[0] += 5
@@ -336,3 +337,23 @@ def test_calls_that_fail_together_make_one_pause():
     assert e.gate.failed(lib, None, "HTTP 529") == first and e.gate.pacer.state(lib.key)["failures"] == 1
     e.t[0] = first + 1
     assert e.gate.failed(lib, None, "HTTP 529") - e.t[0] > 1.5 * (first - T0)   # a new failure after it does double it
+
+
+def test_a_refusal_at_a_pace_that_was_fine_an_hour_ago_teaches_no_slower_one():
+    """NVIDIA answered 429 at 2 calls a minute after 20 a minute all day: a wait of 44 s between calls was learned."""
+    e = make(lambda r: httpx.Response(200, json={}), lib={})
+    lib = next(c for c in e.reg.candidates(e.worker.env) if c.key.startswith("up:lib"))
+
+    def calls(n, gap):
+        for _ in range(n):
+            e.gate.record(lib, 0, "idle")
+            e.t[0] += gap
+    calls(20, 3)
+    e.t[0] += 3600
+    calls(2, 25)
+    until = e.gate.failed(lib, None, "429")
+    assert until > e.t[0] and not e.gate.pacer.state(lib.key)["safe_interval_s"]
+    e.t[0] += 3600
+    calls(20, 2)                                                        # as fast as ever before: now it may well be us
+    e.gate.failed(lib, None, "429")
+    assert e.gate.pacer.state(lib.key)["safe_interval_s"]

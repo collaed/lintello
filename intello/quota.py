@@ -38,6 +38,7 @@ RESERVE_MAX = {86400: 40, 3600: 8, 60: 2}  # rolling window of at least so many 
                        # calls, at most; such a window never gives unused ones back
 IDLE_SPARE = 0.08     # idle leaves this much more than the reserve and the demand seen
 IDLE_DEMAND = 0.4     # the share of the other modes' recent use that idle leaves free
+PACE_PROOF_S = 6 * 3600    # a pace that worked this recently is not blamed for a refusal at half of it
 KEEP_S = 32 * 86400  # longest window (month) plus slack
 HEADER_TTL_S = 300   # how long a header reading without a reset time stays authoritative
 
@@ -261,6 +262,16 @@ class Gate:
         now = self.clock() if now is None else now
         return [r["ts"] for r in self._rows(cand.account.name, cand.quota_model, now - 60)]
 
+    def _busiest_minute(self, cand, now) -> int:
+        """The most calls that were answered within one minute, in the PACE_PROOF_S before the last two minutes."""
+        ts = [r["ts"] for r in self._rows(cand.account.name, cand.quota_model, now - PACE_PROOF_S) if r["ts"] < now - 120]
+        best = i = 0
+        for j, t in enumerate(ts):
+            while ts[i] <= t - 60:
+                i += 1
+            best = max(best, j - i + 1)
+        return best
+
     def failed(self, cand, retry_after=None, reason="429", now=None):
         """The service pushed back: cool down, and learn a safe pace below the one that failed. A model's server error
         or timeout teaches no pace: over 1,700 calls they were no more frequent when we called faster. Nor does that of a
@@ -271,6 +282,8 @@ class Gate:
         calls = self.recent_calls(cand, now) if ours else []
         if retry_after and len(calls) <= per_min / 2:
             calls, ours = [], False     # far below the known rate: another user of the key, not our pace; just wait as told
+        if calls and self._busiest_minute(cand, now) >= 2 * len(calls):
+            calls, ours = [], False     # twice this pace was fine a short while ago: the service is busy, not we too fast
         return self.pacer.failure(cand.key, calls, retry_after, reason, now, ours)
 
     def succeeded(self, cand, now=None):

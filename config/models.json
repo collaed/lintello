@@ -1057,8 +1057,7 @@
     "json",
     "reasoning",
     "text",
-    "tools",
-    "vision"
+    "tools"
    ],
    "max_output_tokens": 131072,
    "cost_per_1k_input": 0,

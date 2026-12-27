@@ -286,6 +286,9 @@ class Gate:
             calls, ours = [], False     # twice this pace was fine a short while ago: the service is busy, not we too fast
         return self.pacer.failure(cand.key, calls, retry_after, reason, now, ours)
 
+    def started(self, cand, now=None):
+        self.pacer.started(cand.key, now)
+
     def succeeded(self, cand, now=None):
         self.pacer.success(cand.key, now)
 

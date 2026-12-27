@@ -1943,6 +1943,35 @@ def test_a_hung_call_to_a_fast_model_is_given_up_early():
     assert limit(small) == 30
 
 
+def test_a_learned_pace_counts_from_the_start_of_a_call_and_not_from_its_answer():
+    """Seen live: an answer frees a slot and blocked the good model for the next 2.2 s, so a slow model took the slot for 30-70 s."""
+    e = env3()
+    small = cand(e, "small")
+    for _ in range(7):
+        e.gate.record(small, 10, "idle")
+        e.t[0] += 5
+    e.t[0] = e.gate.failed(small, None, "429")
+    pace = e.gate.pacer.state(small.key)["current_interval_s"]
+    assert pace > 11
+    real, starts = e.worker.caller, []
+
+    async def slow(c, messages, max_tokens):
+        starts.append(e.t[0])
+        e.t[0] += 9                                                     # each answer takes 9 s
+        return await real(c, messages, max_tokens)
+    e.worker.caller = slow
+    for i in range(3):
+        e.submit(models=["small"], mode="normal", key=f"k{i}")
+    e.run(e.cycle())
+    assert len(starts) == 1
+    e.t[0] = starts[0] + pace - 1
+    e.run(e.cycle())
+    assert len(starts) == 1                                             # still too soon after the start
+    e.t[0] = starts[0] + pace + 0.1
+    e.run(e.cycle())
+    assert len(starts) == 2                                             # though the answer came only 2 s ago
+
+
 def test_one_hung_call_does_not_slow_an_account_down_but_two_in_a_row_do():
     """Seen live: 12 of 13 hangs were alone, the next call answered normally; each cost a pause and a lower speed."""
     e = env3()

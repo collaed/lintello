@@ -140,6 +140,12 @@ class Pacer:
                       (key, fails, 0, until, failed_at or (r["fail_interval"] if r else None), cap, cap * SLOW_START if cap else None, 0, until, reason, in_a_row))
         return until
 
+    def started(self, key: str, now=None):
+        """A call begins: the learned spacing counts from here. (From the answer, a slot that it frees could never go to the
+        same model, and a model that answers often would hardly start.)"""
+        with self._db() as c:
+            c.execute("UPDATE pacing SET last_call=? WHERE key=?", (self.clock() if now is None else now, key))
+
     def success(self, key: str, now=None):
         now = self.clock() if now is None else now
         with self._db() as c:
@@ -152,8 +158,8 @@ class Pacer:
             interval = r["interval"]
             if r["cap_interval"] and now >= r["cooldown_until"]:
                 interval = max(r["cap_interval"], interval * STEP)   # speed up gently, never past the ceiling
-            c.execute("UPDATE pacing SET fails=?, streak=?, interval=?, last_call=?, in_a_row=0 WHERE key=?",
-                      (fails, streak, interval, now, key))
+            c.execute("UPDATE pacing SET fails=?, streak=?, interval=?, in_a_row=0 WHERE key=?",
+                      (fails, streak, interval, key))
 
     def _relax(self, c, r, now):
         """Clean running at the ceiling for RELAX_S lets the ceiling creep back up; past the old failing rate, forget."""

@@ -45,6 +45,7 @@ def record_success(provider, tokens: int = 0):
         c = _cand(provider)
         if c:
             state["gate"].record(c, tokens, "interactive")
+            state["gate"].started(c)
             state["gate"].succeeded(c)
     except Exception:
         log.warning("gatebridge.record failed", exc_info=True)

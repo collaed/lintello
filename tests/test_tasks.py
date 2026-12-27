@@ -903,7 +903,7 @@ def test_failing_again_slows_the_ceiling_and_doubles_the_cooldown():
     e.t[0] = u1 + 0.1
     for _ in range(40):                                  # ramp all the way to the ceiling
         if e.gate.check(tiny, 1, "idle").allowed:
-            e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
+            e.gate.started(tiny); e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
         e.t[0] += 1.0
     u2 = e.gate.failed(tiny, None, "429")                # even the ceiling was too much
     st = e.gate.pacer.state(tiny.key, u2 + 1)
@@ -972,7 +972,7 @@ def test_sustained_clean_running_relaxes_the_ceiling_and_finally_forgets():
     e.t[0] = e.gate.failed(tiny, None, "429") + 0.1
     for _ in range(600):
         if e.gate.check(tiny, 1, "idle").allowed:
-            e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
+            e.gate.started(tiny); e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
         e.t[0] += 1.0
     caps = []
     for _ in range(6):
@@ -989,7 +989,7 @@ def test_interactive_ignores_recovery_spacing_but_not_cooldown():
     tiny = _tiny(e)
     _calls_every(e, tiny, 7, 5.0)
     e.t[0] = e.gate.failed(tiny, None, "429") + 0.1
-    e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
+    e.gate.started(tiny); e.gate.record(tiny, 1, "idle"); e.gate.succeeded(tiny)
     assert not e.gate.check(tiny, 1, "idle").allowed          # inside the recovery spacing
     assert e.gate.check(tiny, 1, "interactive").allowed       # an interactive call may test the water
 

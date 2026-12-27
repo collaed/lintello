@@ -450,6 +450,7 @@ class Worker:
     def _spawn(self, row, cand):
         a = cand.account.name
         self.busy[a] = self.busy.get(a, 0) + 1
+        self.gate.started(cand)
 
         async def go():
             try:
@@ -569,6 +570,7 @@ class Worker:
             return
         a, t0 = cand.account.name, time.monotonic()
         self.busy[a] = self.busy.get(a, 0) + 1
+        self.gate.started(cand)
         ok, outcome, detail, tok = False, "server", "", (0, 0)
         try:
             r = await asyncio.wait_for(self.caller(cand, build_messages(canary.PROMPT, None, canary.OUTPUT),

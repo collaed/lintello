@@ -34,7 +34,7 @@ from .registry import TOKEN_ESTIMATE_SLACK
 
 DB_PATH = os.environ.get("QUOTA_DB", "/data/quota.db")
 STATED_DAYS = 7       # a daily limit read from a refusal replaces the declared one this long, then the declared one is tried again
-RESERVE_MAX = {86400: 40, 3600: 8}      # rolling window of at least so many seconds: requests kept for interactive
+RESERVE_MAX = {86400: 40, 3600: 8, 60: 2}  # rolling window of at least so many seconds: requests kept for interactive
                        # calls, at most; such a window never gives unused ones back
 IDLE_SPARE = 0.08     # idle leaves this much more than the reserve and the demand seen
 IDLE_DEMAND = 0.4     # the share of the other modes' recent use that idle leaves free

@@ -1615,6 +1615,21 @@ def test_the_replacement_of_an_answer_scored_as_bad_goes_to_another_model():
     assert again(0.3, models=["small"])[1] == []                                # no other model is allowed: the same one again
 
 
+def test_a_limit_per_minute_keeps_only_two_calls_for_interactive_work():
+    """NVIDIA: a third of its minute stayed empty for interactive calls that never came, while 200 tasks waited."""
+    r = copy.deepcopy(REG3)
+    r["models"]["small"]["limits"] = [{"unit": "requests", "amount": 50, "per": "minute", "mode": "rolling"}]
+    left = {}
+    for mode in ("normal", "idle"):
+        e = Env(env=ENV3, reg=r)
+        small = cand(e, "small")
+        while e.gate.check(small, 10, mode).allowed:
+            e.gate.record(small, 10, mode)
+        left[mode] = e.gate.snapshot()[0]["rules"][0]["remaining"]
+        assert e.gate.check(small, 10, "interactive").allowed
+    assert left["normal"] == 2 and left["idle"] == 5                    # idle starts while 8 % more are free, the call included
+
+
 def test_the_interactive_reserve_of_a_fixed_window_shrinks_towards_the_reset():
     """What is still reserved at the reset is lost, so the reserve covers only the time that is left."""
     from intello import capacity

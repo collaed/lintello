@@ -1778,7 +1778,8 @@ def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
         e.run(e.cycle())
         return e.calls[0]
     assert first(slow=40.0) == "mid" and first(slow=5.0) == "mid"         # twice as fast: the slot does twice the work
-    assert first(slow=4.0) == "small"                                      # not much slower: the smaller model, as before
+    assert first(slow=3.6) == "mid"                                       # NVIDIA, laguna 35 s and super-vl 20 s: half the work got done
+    assert first(slow=2.8) == "small"                                      # not much slower: the smaller model, as before
     assert first(slow=40.0, fast_ok=7) == "small"                          # faster but worse
 
 

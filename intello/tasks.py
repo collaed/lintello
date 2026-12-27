@@ -39,6 +39,7 @@ TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_t
                "providers", "exclude_providers", "models", "exclude_models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
                "cache", "replace", "upstream", "request", "judge"}
 JUDGED_ANSWER_S = 7 * 86400     # how long a marked answer can be read next to its mark (judge.py)
+SAME_FACTS_S = 10      # tasks read one after the other share what is known about the models for this long
 WAITING_AFTER_S = 60   # a task queued this long says why in its own view ("waiting")
 UNTESTED = 0.5           # fitness assumed for a model without enough runs, except for the tasks that explore
 PIN_GAP = 0.2            # a model does not become a group's model while one this much better is available
@@ -84,6 +85,7 @@ class TaskStore:
         self.canary = canary.Canary(gate)   # daily check per model; blocks the ones that fail
         self.slot_free = lambda cand, idle=False: True   # the worker tells which accounts have a call slot open
         self._guarantee: dict = {}  # candidate key -> last starvation-guard use
+        self._facts: tuple[float, dict] = (0.0, {})   # waiting(): when, and what the gate said then
         self._init()
 
     # ---- storage -------------------------------------------------------
@@ -1272,8 +1274,8 @@ class TaskStore:
         """What each call for this task got: at, model, outcome, tokens, seconds."""
         return [{"at": iso(x.pop("ts")), **x} for x in (self.perf.task_runs(task_id) if self.perf else [])]
 
-    def explain(self, client_id: str, task_id: str) -> dict:
-        now = self.clock()
+    def explain(self, client_id: str, task_id: str, now=None) -> dict:
+        now = self.clock() if now is None else now
         with self._db() as c:
             r = c.execute("SELECT * FROM tasks WHERE task_id=? AND client_id=?", (task_id, client_id)).fetchone()
         if not r:
@@ -1336,8 +1338,11 @@ class TaskStore:
         start = max(parse_ts(view["queued_at"]), parse_ts(view["not_before"]) or 0)
         if view["status"] != "queued" or self.clock() - start < WAITING_AFTER_S:
             return None
-        with self.gate.one_pass():
-            x = self.explain(client_id, view["task_id"])
+        if self.clock() - self._facts[0] >= SAME_FACTS_S:       # clients read hundreds of waiting tasks in a row
+            self._facts = (self.clock(), {})
+        now, memo = self._facts
+        with self.gate.one_pass(memo):
+            x = self.explain(client_id, view["task_id"], now)
         rows = [r for r in x["candidates"] if r["reasons"]]
         if x["summary"].startswith("your own ceiling") or not rows or any(r["can_run_now"] for r in x["candidates"]):
             return x["summary"]

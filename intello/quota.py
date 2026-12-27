@@ -139,12 +139,12 @@ class Gate:
             conn.close()
 
     @contextmanager
-    def one_pass(self):
+    def one_pass(self, memo: dict | None = None):
         """For the matcher, which asks about every task, model and account without a pause: nothing changes meanwhile, so
         each fact is read from the database once and not once per task, over one connection (opening one takes
-        forty times as long as a query)."""
+        forty times as long as a query). `memo`: facts to go on with, only for questions about the same moment."""
         with self._db() as c:
-            self._memo, self._conn, self.pacer._conn = {}, c, c
+            self._memo, self._conn, self.pacer._conn = {} if memo is None else memo, c, c
             try:
                 yield
             finally:

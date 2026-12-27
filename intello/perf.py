@@ -45,6 +45,7 @@ class Perf:
                 kind TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER, latency_s REAL,
                 outcome TEXT NOT NULL, score REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
+            c.execute("CREATE INDEX IF NOT EXISTS runs_task ON runs(task_id)")
             have = {x["name"] for x in c.execute("PRAGMA table_info(runs)")}
             for col, typ in (("chars", "INTEGER"), ("detail", "TEXT"), ("judged", "REAL")):
                 if col not in have:

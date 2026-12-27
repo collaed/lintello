@@ -17,6 +17,7 @@ from .tasks import TaskError, iso
 CLIENT, KIND = "custodian", "exam"
 PAPERS, REFRESH_S, SKIP_S = 3, 30 * 86400, 86400
 TOKENS = 6000                # what a paper may take
+LOOK_S = 60                  # when no model can take a paper now: asking about all of them at every pass is costly
 GAP_S = 900                  # between papers: a paper can hold a slot for minutes
 NAMES = "Ana Bo Cy Dee Eli Fay Gus Hal".split()
 THINGS = ["key", "map", "coin", "ring", "lamp", "book"]
@@ -191,7 +192,10 @@ class Examiner:
             else:                                  # not the model's fault, for example no quota left today
                 self.st["skip"][name] = now
             self.st.update(task=None, next=now + GAP_S)
-        elif now >= self.st["next"] and (name := self._next(now)):
+        elif now >= self.st["next"]:
+            if not (name := self._next(now)):
+                self.st["next"] = now + LOOK_S
+                return
             seed = f"{name}/{now}"
             try:
                 _, t = self.store.submit(client, {

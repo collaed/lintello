@@ -751,9 +751,24 @@ def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
     assert line().startswith("no eligible model has a free slot until ")
     assert "first in line a1/small: 8 of 100 requests per day left, the last 20 are reserved" in line()
     e.gate.hold(cand(e, "small"), e.t[0] + 600, "429")
+    e.t[0] += tasks.SAME_FACTS_S
     assert "on hold after 429 until 20" in line()
     e.store.cancel(cid, t["task_id"])
     assert line() is None
+
+
+def test_many_waiting_tasks_read_one_after_the_other_share_what_was_read_about_the_models():
+    e = env3()
+    e.gate.observe(cand(e, "small"), rpd(8, "22h4m48s"))
+    ts = [e.submit(mode="normal", models=["small"], prompt="word " * (i + 1))[1] for i in range(5)]
+    e.t[0] += tasks.WAITING_AFTER_S
+    reads, rows = [], e.gate._rows
+    e.gate._rows = lambda *a: reads.append(a) or rows(*a)
+    line = lambda t: e.store.waiting(e.client["client_id"], view(e, t))
+    first, once = line(ts[0]), len(reads)
+    assert once and all(line(t) == first for t in ts[1:]) and len(reads) == once
+    e.t[0] += tasks.SAME_FACTS_S
+    assert line(ts[0]) and len(reads) == 2 * once                    # then they are read afresh
 
 
 @pytest.mark.parametrize("mode,calls_back", [("interactive", 0), ("normal", 11), ("idle", 18)])

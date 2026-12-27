@@ -47,6 +47,19 @@ def give(e, name, *marks):
     e.exam.st["marks"][name] = [{"at": e.t[0], "mark": m} for m in marks]
 
 
+def test_with_no_paper_to_give_it_looks_again_after_a_minute_and_not_at_every_pass():
+    e = with_exam()
+    looks, find = [], e.exam._next
+    e.exam._next = lambda now: looks.append(now) or None
+    for _ in range(3):
+        e.exam.tick()
+    assert len(looks) == 1
+    e.exam._next = find
+    e.t[0] += exam.LOOK_S
+    e.exam.tick()
+    assert e.exam.st["task"]
+
+
 def test_a_paper_is_reproducible_and_its_answers_are_right():
     qs = exam.paper("x")
     assert qs == exam.paper("x") != exam.paper("y") and len(qs) == 13

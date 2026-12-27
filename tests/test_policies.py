@@ -1444,6 +1444,22 @@ def test_a_refusal_that_states_the_daily_limit_is_read():
     assert llmcall.classify(429, G429.replace("limit: 20", "limit: 0"), {}).kind == "no_quota"
 
 
+def test_a_used_up_day_reported_just_after_the_reset_is_asked_again_soon():
+    r = copy.deepcopy(REG3)                                             # Cloudflare, 6 minutes after 00:00: it still counted the old day
+    r["accounts"]["a1"]["limits"] = [{"unit": "credits", "amount": 10000, "per": "day", "mode": "fixed"}]
+    e = Env(env=ENV3, reg=r)
+    small, midnight = cand(e, "small"), T0 - T0 % 86400 + 86400
+    no = lambda at: llmcall.ProviderError("rate_limit", 429, "daily free allocation", midnight + 86400 - at)
+    e.t[0] = midnight + 360
+    e.gate.refused(small, no(e.t[0]))
+    e.t[0] += 130
+    assert e.gate.check(small, 100, "interactive", e.t[0]).allowed
+    e.t[0] = midnight + 6 * 3600                                        # later in the day it is true
+    e.gate.refused(small, no(e.t[0]))
+    e.t[0] += 3600
+    assert not e.gate.check(small, 100, "interactive", e.t[0]).allowed
+
+
 def test_a_stated_daily_limit_replaces_the_declared_one_and_is_no_pacing_failure():
     async def caller(c, messages, max_tokens):
         if c.model.name == "small":

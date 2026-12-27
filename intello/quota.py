@@ -222,15 +222,15 @@ class Gate:
         if e.account:
             self.hold(cand, now + e.retry_after, "429", "account")
             return
+        wait = e.retry_after or 60
+        if (e.daily_limit or wait > 3600) and any(r.mode == "fixed" and now - fixed_bounds(r, now)[0] < 3600 for r, _ in self._rules(cand)):
+            wait = min(wait, 120)       # the provider still counts the old day: a new one is hardly used up within the hour
         if e.daily_limit:
             self._stated[(cand.account.name, cand.quota_model)] = (e.daily_limit, now)
             with self._db() as c:
                 c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.quota_model, e.daily_limit, now))
         else:
-            self.failed(cand, e.retry_after, "429", now)
-        wait = e.retry_after or 60
-        if e.daily_limit and any(r.mode == "fixed" and now - fixed_bounds(r, now)[0] < 600 for r, _ in self._rules(cand)):
-            wait = min(wait, 120)       # the provider still counts the old day: a new one cannot be used up in minutes
+            self.failed(cand, e.retry_after and min(e.retry_after, wait), "429", now)
         self.hold(cand, now + wait, "429", "quota")
 
     def release(self, account: str, model: str | None = None) -> int:

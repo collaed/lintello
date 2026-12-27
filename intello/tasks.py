@@ -1153,12 +1153,13 @@ class TaskStore:
         return bool(la and lb and la["p50_s"] * SLOT_FACTOR < lb["p50_s"]
                     and (self._fitness(a.model.name, r) or 0) > (self._fitness(b.model.name, r) or 0) - QUALITY_GAP)
 
-    def faster_soon(self, a, b, r, now) -> bool:
-        """Model a is much faster than b and may take the task in a moment: leave it the slot that they share."""
+    def faster_soon(self, a, b, r, now, begun: bool) -> bool:
+        """Model a is much faster than b and may take the task in a moment: leave it the slot that they share.
+        `begun`: a has started a call in this pass and may take another in the next one."""
         if r["mode"] == "interactive" or a.model.name == b.model.name or not self.much_faster(a, b, r):
             return False
         d = self.gate.check(a, r["context_tokens"], self.gate_modes(r, a, now)[0], now)
-        return not d.allowed and bool(d.wait_until) and d.wait_until - now <= SOON_S and self.static_ok(r, a)
+        return (begun or not d.allowed and bool(d.wait_until) and d.wait_until - now <= SOON_S) and self.static_ok(r, a)
 
     def _outclassed(self, r, cand, now) -> bool:
         """Step aside when another model that is free right now has clearly better results for this kind of task

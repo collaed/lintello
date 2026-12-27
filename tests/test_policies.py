@@ -1844,6 +1844,23 @@ def test_a_shared_slot_waits_a_moment_for_the_much_faster_model_between_two_pace
     assert ran(2, mode="interactive")[0] != []
 
 
+def test_two_free_slots_in_one_pass_both_go_to_the_much_faster_model():
+    """A model starts one call per pass; the second slot went to the slow model instead of to the next pass."""
+    reg = copy.deepcopy(REG3)
+    reg["models"]["mid"].update(provider="p1", accounts=["a1"])
+    reg["accounts"]["a1"]["max_concurrency"] = 3                           # idle work may use two of them
+    del reg["models"]["big"]
+    e = Env(env=ENV3, reg=reg)
+    for i in range(10):
+        e.perf.record("small", 100, "ok", 30.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 10.0, 5, f"m{i}", "write")
+    for i in range(2):
+        e.submit(kind="write", key=f"k{i}", mode="idle")
+    e.run(e.cycle())
+    e.run(e.cycle())
+    assert e.calls == ["mid", "mid"]
+
+
 def test_a_passing_server_error_does_not_prolong_a_learned_pace():
     e = env3()
     small = cand(e, "small")

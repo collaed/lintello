@@ -1852,13 +1852,14 @@ def test_two_free_slots_in_one_pass_both_go_to_the_much_faster_model():
     del reg["models"]["big"]
     e = Env(env=ENV3, reg=reg)
     for i in range(10):
-        e.perf.record("small", 100, "ok", 30.0, 5, f"s{i}", "write")
-        e.perf.record("mid", 100, "ok", 10.0, 5, f"m{i}", "write")
+        e.perf.record("small", 100, "ok", 10.0, 5, f"s{i}", "write")
+        e.perf.record("mid", 100, "ok", 30.0, 5, f"m{i}", "write")
     for i in range(2):
         e.submit(kind="write", key=f"k{i}", mode="idle")
     e.run(e.cycle())
+    assert e.calls == ["small"]
     e.run(e.cycle())
-    assert e.calls == ["mid", "mid"]
+    assert e.calls == ["small", "small"]
 
 
 def test_a_passing_server_error_does_not_prolong_a_learned_pace():

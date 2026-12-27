@@ -103,6 +103,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("rate_limit", status, msg, ra, h, daily_limit=int(daily.group(1)) if daily and delay else None)
     if status == 403 and _MODEL_403.search(low):   # this model is closed to the account; its other models are fine
         return ProviderError("no_access", status, msg, None, h)
+    if status == 401 and "paid_model_auth_required" in low:   # Kilo, about a free model, gone minutes later: not our key
+        return ProviderError("server", status, msg, ra, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now
         return ProviderError("auth", status, msg, None, h)
     if status == 413 and "per minute" in low:       # fits the model, never this account's rate limit

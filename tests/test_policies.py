@@ -740,6 +740,13 @@ def test_a_403_for_the_key_still_parks_the_account():
     assert llmcall.classify(403, "Forbidden", {}).kind == "auth"
 
 
+def test_a_free_model_that_asks_for_a_sign_in_for_a_moment_does_not_park_the_account():
+    """Kilo, 2026-12-27 17:00:18: beam-contributor answered 401, and answered normally again minutes later."""
+    body = '{"error":{"code":"PAID_MODEL_AUTH_REQUIRED","message":"You need to sign in to use this model."},"error_type":"paid_model_auth_required"}'
+    assert llmcall.classify(401, body, {}).kind == "server"
+    assert llmcall.classify(401, '{"error":"You need to sign in"}', {}).kind == "auth"
+
+
 def test_a_long_queued_task_says_in_one_line_what_it_waits_for():
     e = env3()
     e.gate.observe(cand(e, "small"), rpd(8, "22h4m48s"))

@@ -1278,6 +1278,24 @@ def test_the_queue_query_stays_fast_with_a_large_backlog():
     assert time.time() - t < 0.5                                        # was 0.3 s a pass at 5000 tasks, 2.3 s at 40000
 
 
+def test_tasks_for_a_busy_model_do_not_hide_later_ones_for_a_free_model():
+    e = env3()                                                          # 200 of 352 quality checks sat behind 152 others
+    for i in range(120):
+        e.submit(key=f"a{i}", mode="idle", models=["big"])
+    e.t[0] += 1
+    e.submit(key="b", mode="idle", models=["small"])
+    e.gate.hold(cand(e, "big"), T0 + 86400, "429")
+    assert e.store.next_for(cand(e, "small"))["key"] == "b"
+
+
+def test_a_capped_client_gets_its_most_important_tasks_first():
+    e = env3()
+    e.store.set_limits(e.client["client_id"], {"idle_per_day": 1})
+    e.submit(key="low", mode="idle", priority=10, models=["big"])
+    e.submit(key="high", mode="idle", priority=90, models=["small"])
+    assert [r["key"] for r in e.store._queued(T0 + 1)] == ["high"]
+
+
 def test_after_two_empty_answers_a_task_waits_for_a_proven_model():
     e = env3()
     for i in range(6):

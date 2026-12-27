@@ -117,7 +117,6 @@ class TaskStore:
                 result TEXT, usage TEXT, error TEXT, acked INTEGER DEFAULT 0);
             CREATE UNIQUE INDEX IF NOT EXISTS tasks_idem ON tasks(client_id, kind, key) WHERE key IS NOT NULL;
             CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, priority);
-            CREATE INDEX IF NOT EXISTS tasks_queue ON tasks(client_id, needs, min_tier, mode, priority DESC, queued_at) WHERE status='queued';
             CREATE INDEX IF NOT EXISTS tasks_started ON tasks(started_at);
             CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, task_id TEXT NOT NULL,
@@ -149,6 +148,9 @@ class TaskStore:
                 "filters": "TEXT", "grp": "TEXT", "affinity": "TEXT DEFAULT 'none'", "affinity_wait_s": "REAL",
                 "affinity_met": "INTEGER", "min_quality": "REAL", "system": "TEXT", "temperature": "REAL",
                 "cache_key": "TEXT", "cache_keep": "INTEGER DEFAULT 0", "judge": "TEXT"})
+            c.execute("DROP INDEX IF EXISTS tasks_queue")           # replaced by tasks_waiting, which also has the filters
+            c.execute("""CREATE INDEX IF NOT EXISTS tasks_waiting ON tasks(client_id, needs, min_tier, mode, filters, priority DESC, queued_at)
+                WHERE status='queued'""")
             c.execute("CREATE INDEX IF NOT EXISTS tasks_pinned ON tasks(queued_at) WHERE status='queued' AND affinity='require'")
             self._add_columns(c, "http_cache", {"model": "TEXT", "keep": "INTEGER DEFAULT 0"})
             pins = c.execute("SELECT * FROM groups").fetchall()
@@ -941,20 +943,23 @@ class TaskStore:
         return {k: v / (total[k[1]] + 10) for k, v in n.items()}         # + 10: a handful of calls is not heavy use
 
     def _queued(self, now, limit=100) -> list:
-        """The first `limit` tasks per client, need, tier and mode, so a large batch never hides other tasks. The groups come
+        """The first `limit` tasks per client, need, tier, mode and filters, so a large batch never hides other tasks. The groups come
         from an index alone: reading every row (with its prompt) took seconds for a backlog of 40000."""
         with self._db() as c:
             rows, left = [], self._idle_left(c, now)
-            for g in c.execute("""SELECT DISTINCT client_id, needs, min_tier, mode FROM tasks INDEXED BY tasks_queue
+            for g in c.execute("""SELECT DISTINCT client_id, needs, min_tier, mode, filters FROM tasks INDEXED BY tasks_waiting
                     WHERE status='queued'""").fetchall():
-                got = c.execute("""SELECT * FROM tasks INDEXED BY tasks_queue WHERE status='queued' AND client_id=? AND needs=?
-                    AND min_tier=? AND mode=? AND COALESCE(not_before,0)<=? AND retry_at<=? AND (expires_at IS NULL OR expires_at>?)
+                rows += c.execute("""SELECT * FROM tasks INDEXED BY tasks_waiting WHERE status='queued' AND client_id=? AND needs=?
+                    AND min_tier=? AND mode=? AND filters IS ? AND COALESCE(not_before,0)<=? AND retry_at<=? AND (expires_at IS NULL OR expires_at>?)
                     ORDER BY priority DESC, queued_at LIMIT ?""", (*g, now, now, now, limit)).fetchall()
-                if g["mode"] == "idle" and g["client_id"] in left and not g["needs"].startswith('["upstream:'):
-                    got = got[:left[g["client_id"]]]            # one pass may start all of them
-                    left[g["client_id"]] -= len(got)
-                rows += got
-        return sorted(rows, key=lambda r: (-r["priority"], r["queued_at"]))
+        out = []
+        for r in sorted(rows, key=lambda r: (-r["priority"], r["queued_at"])):
+            if r["mode"] == "idle" and r["client_id"] in left and not r["needs"].startswith('["upstream:'):
+                if left[r["client_id"]] <= 0:
+                    continue
+                left[r["client_id"]] -= 1                       # one pass may start all of them
+            out.append(r)
+        return out
 
     def effective_priority(self, r, now, recent) -> float:
         """Modes first, then priority, age (+2 per hour, at most 60) and fair share: up to 150 less for the client that got
@@ -1189,7 +1194,7 @@ class TaskStore:
     def own_share(self, client_id: str, mode: str, calls: int, within: float, now: float) -> dict:
         """What a client may expect of `calls` when every client with queued model tasks, or 10 calls in the last hour, takes part."""
         with self._db() as c:
-            q = {r[0]: r[1] for r in c.execute("""SELECT client_id, COUNT(*) FROM tasks INDEXED BY tasks_queue WHERE status='queued'
+            q = {r[0]: r[1] for r in c.execute("""SELECT client_id, COUNT(*) FROM tasks INDEXED BY tasks_waiting WHERE status='queued'
                 AND needs NOT LIKE '["upstream:%' GROUP BY 1""")}
             ran = {r[0]: r[1] for r in c.execute("""SELECT client_id, COUNT(*) FROM tasks WHERE started_at>?
                 AND needs NOT LIKE '["upstream:%' GROUP BY 1""", (now - 3600,))}

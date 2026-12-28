@@ -35,6 +35,7 @@ STARVATION_S = float(os.environ.get("INTELLO_NORMAL_GUARANTEE_S", "600"))  # one
 SLOT_FACTOR = 1.5        # models that share an account's slots: one that is this much faster (and as good) takes the slot
 SOON_S = 2.5             # ... and the last free slot waits this long for it, when it is only between two paced calls
 SLOW_FACTOR, SLOW_GAP_S, SLOW_GRACE_S = 3.0, 2.0, 20.0   # interactive: skip a model >3x slower (and >2 s slower) than a free alternative, for at most 20 s
+SLOW_GAP_NORMAL_S = 30.0  # normal: the same, but only for a gain of more than half a minute
 TASK_FIELDS = {"kind", "key", "prompt", "input", "needs", "min_tier", "context_tokens", "priority", "mode", "not_before",
                "expires_at", "max_attempts", "max_cost_usd", "output", "callback", "metadata", "system", "temperature",
                "providers", "exclude_providers", "models", "exclude_models", "data", "group", "affinity", "affinity_wait_s", "min_quality",
@@ -1145,18 +1146,22 @@ class TaskStore:
         return n
 
     def _outpaced(self, r, cand, now) -> bool:
-        """Interactive tasks only: step aside when this model is currently much slower than another model that
-        could take the task right now. Bounded by SLOW_GRACE_S so a busy fast model cannot starve the task."""
-        if r["mode"] != "interactive" or not self.perf or now - r["queued_at"] >= SLOW_GRACE_S:
+        """Step aside when this model is currently much slower than another model that could take the task right now
+        (normal tasks: only for a large gain, and only for one about as good; idle tasks never).
+        Bounded by SLOW_GRACE_S so a busy fast model cannot starve the task."""
+        if r["mode"] == "idle" or not self.perf or now - r["queued_at"] >= SLOW_GRACE_S:
             return False
         mine = self.perf.latency(cand.model.name)
-        if not mine:
+        normal = r["mode"] == "normal"
+        gap = SLOW_GAP_NORMAL_S if normal else SLOW_GAP_S
+        if not mine or mine["p50_s"] < gap:
             return False
         for other in self._cands():
             if other.model.name == cand.model.name or not self.static_ok(r, other):
                 continue
             lat = self.perf.latency(other.model.name)
-            if (lat and lat["p50_s"] * SLOW_FACTOR < mine["p50_s"] and mine["p50_s"] - lat["p50_s"] >= SLOW_GAP_S
+            if (lat and lat["p50_s"] * SLOW_FACTOR < mine["p50_s"] and mine["p50_s"] - lat["p50_s"] >= gap
+                    and (not normal or (self._fitness(other.model.name, r) or 0) > (self._fitness(cand.model.name, r) or 0) - QUALITY_GAP)
                     and self.gate_allows(r, other, now)):
                 return True
         return False

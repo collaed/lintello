@@ -1823,6 +1823,23 @@ def test_a_normal_task_also_waits_a_little_when_the_busy_model_is_clearly_better
     assert e.store.next_for(cand(e, "small"))
 
 
+def test_a_normal_task_skips_a_model_that_became_very_slow():
+    """laguna, 2026-12-28: 77 s an answer and most calls timed out, while a free model answered in 10 s."""
+    def taken(mode, slow, fast_ok=10, waited=0):
+        e = env3()
+        for i in range(10):
+            e.perf.record("small", 100, "ok", slow, 5, f"s{i}", "write")
+            e.perf.record("mid", 100, "ok" if i < fast_ok else "invalid_output", 10.0, 5, f"m{i}", "write")
+        e.submit(kind="write", key="n", mode=mode, models=["small", "mid"])
+        e.t[0] += waited
+        return bool(e.store.next_for(cand(e, "small")))
+    assert not taken("normal", slow=77.0)
+    assert taken("normal", slow=77.0, waited=21)                           # the fast one did not come: better slow than never
+    assert taken("normal", slow=35.0)                                      # a small gain is not worth a scarcer call
+    assert taken("normal", slow=77.0, fast_ok=7)                           # faster but worse
+    assert taken("idle", slow=77.0)                                        # volume counts
+
+
 def test_the_shared_slot_goes_to_a_much_faster_model_that_is_as_good():
     reg = copy.deepcopy(REG3)
     reg["models"]["mid"].update(provider="p1", accounts=["a1"])           # small and mid share the one slot of a1

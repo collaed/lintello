@@ -293,6 +293,8 @@ class Worker:
                 est_in + out["max_tokens"] + REASONING_HEADROOM <= cand.max_call_tokens) else 0
             for strict in (False, True):
                 t0 = time.monotonic()
+                if strict:
+                    self.gate.started(cand)
                 extra = {} if row["temperature"] is None else {"temperature": row["temperature"]}
                 if cand.model.json_mode and out["format"] == "json" and (
                         (out.get("schema") or {}).get("type") == "object" or not out.get("schema") and (
@@ -562,6 +564,7 @@ class Worker:
                 continue
             self._last_probe[a] = now
             self.gate.mark_probed(a, now)          # persisted: a restart does not re-probe everything
+            self.gate.started(cand)
             try:
                 r = await asyncio.wait_for(self.caller(cand, [{"role": "user", "content": "ok"}], 1), PROBE_TIMEOUT_S)
                 self.gate.record(cand, r.input_tokens + r.output_tokens, "idle", r.headers)

@@ -2426,6 +2426,27 @@ def test_refusals_of_a_busy_service_do_not_make_the_pause_after_another_failure_
     assert p.failure("k", [], None, "HTTP 500", now, pace=False) == now + 60    # these do count
 
 
+def test_a_limit_per_minute_counts_calls_when_they_start_and_not_when_they_are_answered():
+    """NVIDIA, 2026-12-28: with 20 calls under way 43 started within a minute (it allows 40, we 36), and it refused omni."""
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"].update(max_concurrency=30, limits=[{"unit": "requests", "amount": 10, "mode": "rolling", "per": "minute"}])
+    e = Env(env=ENV3, reg=reg)
+    small = cand(e, "small")
+    allowed = lambda: e.gate.check(small, 10, "interactive").allowed
+    e.t[0] += 61                                                            # the gate has seen a whole minute
+    for _ in range(10):
+        assert allowed()
+        e.gate.started(small)
+        e.t[0] += 1
+    assert not allowed()                                                    # none is answered yet, or ever: the provider counts them
+    e.t[0] += 51
+    assert allowed()
+    e.t[0] += 60
+    for _ in range(10):
+        e.gate.record(small, 10, "idle")                                    # the late answers use up nothing now
+    assert allowed()
+
+
 def test_a_lone_bad_gateway_changes_nothing_but_two_in_a_row_make_a_pause():
     """omni on NVIDIA, 2026-12-28: 40 lone 502s in 3 days; all 167 calls under way at the time were answered, and so was every next one."""
     e = env3()

@@ -22,6 +22,7 @@ import os
 import re
 import sqlite3
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as dtime, timedelta
@@ -119,6 +120,7 @@ class Gate:
         self.pacer = Pacer(self.db_path, clock)
         self.threshold = float(d.get("idle_pressure_threshold", 0.6))
         self.reserve = float(d.get("interactive_reserve", 0.2))
+        self._begun, self._since = {}, clock()      # account -> latest call starts, complete from _since on
         self._init()
 
     # ---- storage -------------------------------------------------------
@@ -287,6 +289,10 @@ class Gate:
         return self.pacer.failure(cand.key, calls, retry_after, reason, now, ours)
 
     def started(self, cand, now=None):
+        """A call begins. The provider counts it now, not when its answer comes a minute later or never."""
+        now = self.clock() if now is None else now
+        begun = self._begun.setdefault(cand.account.name, deque(maxlen=1000))
+        begun.append((now, cand.quota_model))
         self.pacer.started(cand.key, now)
 
     def succeeded(self, cand, now=None):
@@ -381,6 +387,8 @@ class Gate:
         else:
             start, nxt = now - rule.window_s, None
         rows = self._rows(acct, scope, start)
+        if rule.unit == "requests" and rule.mode == "rolling" and rule.window_s <= 60 and start >= self._since:
+            rows = [{"ts": t} for t, m in self._begun.get(acct, ()) if t >= start and scope in (None, m)]
         units = [1 if rule.unit == "requests" else r[rule.unit] for r in rows]
         used = float(sum(units))
         remaining = rule.amount - used

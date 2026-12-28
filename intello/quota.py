@@ -284,6 +284,10 @@ class Gate:
         calls = self.recent_calls(cand, now) if ours else []
         if retry_after and len(calls) <= per_min / 2:
             calls, ours = [], False     # far below the known rate: another user of the key, not our pace; just wait as told
+        whole = min((r.amount for r, scope in self._rules(cand) if scope is None and r.unit == "requests" and r.mode == "rolling"
+                     and r.window_s == 60), default=0)
+        if whole and calls and not cand.key.startswith("up:") and now - self._since >= 60 and len(self._starts(cand.account.name, None, now - 60)) <= 0.9 * whole:
+            calls, ours = [], False     # the limit is for all models of the account, and we are below it: this model is busy
         if calls and self._busiest_minute(cand, now) >= 2 * len(calls):
             calls, ours = [], False     # twice this pace was fine a short while ago: the service is busy, not we too fast
         return self.pacer.failure(cand.key, calls, retry_after, reason, now, ours)
@@ -331,6 +335,9 @@ class Gate:
             a.append(model)
         with self._db() as c:
             return c.execute(q + " ORDER BY ts", a).fetchall()
+
+    def _starts(self, account, model, since) -> list:
+        return [t for t, m in self._begun.get(account, ()) if t >= since and model in (None, m)]
 
     def _header_remaining(self, cand, rule, scope, now):
         """(remaining, reset time, refill rate) as reported by the provider, adjusted for use since, or None.
@@ -389,7 +396,7 @@ class Gate:
         rows = self._rows(acct, scope, start)
         if rule.unit == "requests" and rule.mode == "rolling" and rule.window_s <= 60:      # answers count only from before a restart
             rows = [r for r in rows if r["ts"] < self._since] + [
-                {"ts": t} for t, m in self._begun.get(acct, ()) if t >= start and scope in (None, m)]
+                {"ts": t} for t in self._starts(acct, scope, start)]
         units = [1 if rule.unit == "requests" else r[rule.unit] for r in rows]
         used = float(sum(units))
         remaining = rule.amount - used

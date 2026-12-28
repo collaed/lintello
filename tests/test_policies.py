@@ -2448,6 +2448,25 @@ def test_a_limit_per_minute_counts_calls_when_they_start_and_not_when_they_are_a
     assert allowed()
 
 
+def test_a_refusal_below_the_limit_of_the_whole_account_teaches_no_slower_pace():
+    """NVIDIA, 2026-12-28: 13 refusals at 21 to 33 calls a minute (it allows 40), most of models called once or twice a minute."""
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"].update(max_concurrency=30, limits=[{"unit": "requests", "amount": 20, "mode": "rolling", "per": "minute"}])
+
+    def refused_after(n):
+        e = Env(env=ENV3, reg=reg)
+        small = cand(e, "small")
+        e.t[0] += 61
+        for _ in range(n):
+            e.gate.started(small)
+            e.gate.record(small, 10, "idle")
+            e.t[0] += 2
+        e.gate.failed(small, None, "429")
+        return e.gate.pacer.state(small.key)
+    assert refused_after(10)["state"] == "cooling" and refused_after(10)["safe_interval_s"] is None     # a pause, no slower pace
+    assert refused_after(19)["safe_interval_s"]                             # at the limit: we may be too fast
+
+
 def test_the_first_minute_after_a_restart_counts_earlier_answers_and_new_starts():
     """NVIDIA, 2026-12-28 20:58: 50 s after a restart omni was refused, because the calls under way were not counted yet."""
     from intello.quota import Gate

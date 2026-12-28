@@ -2344,3 +2344,21 @@ def test_a_model_is_not_offered_from_the_day_its_provider_replaces_it(monkeypatc
     assert offered()
     monkeypatch.setattr(registry, "_today", lambda: "2027-01-05")
     assert not offered()
+
+
+def test_a_free_better_model_is_left_one_task_not_the_whole_queue():
+    """NVIDIA, 2026-12-28: with 20 summaries queued its main model stood aside for a better one that takes one at a time."""
+    def ran(n, **reg_change):
+        reg = copy.deepcopy(REG3)
+        reg["models"]["mid"].update(reg_change)
+        e = Env(env=ENV3, reg=reg)
+        seed(e, "small", score=0.5)
+        seed(e, "mid", score=0.95)
+        for i in range(n):
+            e.submit(kind="write", key=f"k{i}", mode="idle", models=["small", "mid"])
+        s = e.store
+        return s.next_for(cand(e, "small")), [r["task_id"] for r in sorted(s._queued(e.t[0]), key=lambda r: r["queued_at"])]
+    assert ran(1)[0] is None                                                # the only task is for the better model
+    row, ids = ran(3)
+    assert row["task_id"] == ids[1]                                         # it can take the first one only
+    assert ran(3, provider="p1", accounts=["a1"])[0] is None                # one account, one shared slot: the better model uses it

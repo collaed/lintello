@@ -1084,9 +1084,10 @@ class TaskStore:
             return None
         elig.sort(key=lambda r: (-round(self.effective_priority(r, now, recent)),
                                  0 if TIERS[cand.model.tier] == self.lowest_tier(r) else 1, r["queued_at"]))
+        left = set()
         for r in elig:
             if (self.gate_allows(r, cand, now) and not self._prefer_waits(r, cand, now)
-                    and not self._outpaced(r, cand, now) and not self._outclassed(r, cand, now)
+                    and not self._outpaced(r, cand, now) and not self._outclassed(r, cand, now, left)
                     and not self._unproven(r, cand, now)):
                 return r
         return None
@@ -1161,10 +1162,11 @@ class TaskStore:
         d = self.gate.check(a, r["context_tokens"], self.gate_modes(r, a, now)[0], now)
         return (begun or not d.allowed and bool(d.wait_until) and 0 < d.wait_until - now <= SOON_S) and self.static_ok(r, a)
 
-    def _outclassed(self, r, cand, now) -> bool:
+    def _outclassed(self, r, cand, now, left: set) -> bool:
         """Step aside when another model that is free right now has clearly better results for this kind of task
         (perf.fitness). The gap needed grows with every tier up, so a larger model must earn its scarcer calls.
-        When the better model is busy or out of quota this one runs: quality decides who goes first, it blocks nobody."""
+        When the better model is busy or out of quota this one runs: quality decides who goes first, it blocks nobody.
+        `left`: other accounts that this pass has already left a task to. They start one at a time, so the next task is free."""
         if cand.model.kind != "llm" or not self.perf or self._pin(r) == cand.model.name:
             return False
         if r["mode"] == "interactive" and now - r["queued_at"] >= SLOW_GRACE_S:
@@ -1192,6 +1194,10 @@ class TaskStore:
                     and self.static_ok(r, other) and not self._prefer_waits(r, other, now)
                     and self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now).allowed
                     and not self._outpaced(r, other, now)):
+                if not patient and other.account is not cand.account:
+                    if other.account.name in left:
+                        continue
+                    left.add(other.account.name)
                 return True
         return False
 

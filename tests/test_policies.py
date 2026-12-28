@@ -2466,6 +2466,15 @@ def test_a_refusal_below_the_limit_of_the_whole_account_teaches_no_slower_pace()
     assert refused_after(10)["state"] == "cooling" and refused_after(10)["safe_interval_s"] is None     # a pause, no slower pace
     assert refused_after(19)["safe_interval_s"]                             # at the limit: we may be too fast
 
+    e = Env(env=ENV3, reg=reg)                                              # nor when it held a learned pace and has not answered lately
+    small = cand(e, "small")
+    e.t[0] += 61
+    with e.gate._db() as c:
+        c.execute("INSERT INTO pacing (key, cap_interval, interval, last_call, last_change) VALUES ('a1/small', 4, 8, ?, ?)", (e.t[0], e.t[0]))
+    e.gate.started(small)
+    e.gate.failed(small, None, "429")
+    assert e.gate.pacer.state(small.key)["safe_interval_s"] == 4            # was 9.4
+
 
 def test_the_first_minute_after_a_restart_counts_earlier_answers_and_new_starts():
     """NVIDIA, 2026-12-28 20:58: 50 s after a restart omni was refused, because the calls under way were not counted yet."""

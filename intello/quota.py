@@ -286,7 +286,7 @@ class Gate:
             calls, ours = [], False     # far below the known rate: another user of the key, not our pace; just wait as told
         whole = min((r.amount for r, scope in self._rules(cand) if scope is None and r.unit == "requests" and r.mode == "rolling"
                      and r.window_s == 60), default=0)
-        if whole and calls and not cand.key.startswith("up:") and now - self._since >= 60 and len(self._starts(cand.account.name, None, now - 60)) <= 0.9 * whole:
+        if whole and ours and not cand.key.startswith("up:") and now - self._since >= 60 and len(self._starts(cand.account.name, None, now - 60)) <= 0.9 * whole:
             calls, ours = [], False     # the limit is for all models of the account, and we are below it: this model is busy
         if calls and self._busiest_minute(cand, now) >= 2 * len(calls):
             calls, ours = [], False     # twice this pace was fine a short while ago: the service is busy, not we too fast

@@ -463,6 +463,9 @@ class Worker:
         a = cand.account.name
         self.busy[a] = self.busy.get(a, 0) + 1
         self.gate.started(cand)
+        pace = self.gate.pacer.state(cand.key).get("current_interval_s")
+        if pace and pace < 60:                      # look again when it may start its next call, not at the next tick
+            asyncio.get_running_loop().call_later(pace + 0.01, self.wake.set)
 
         async def go():
             try:

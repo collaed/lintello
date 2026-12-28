@@ -2481,3 +2481,37 @@ def test_free_slots_fill_without_waiting_for_the_next_tick(monkeypatch):
             t.cancel()
     e.run(go())
     assert calls == ["small"] * 3                                           # three of the four slots are for idle work
+
+
+def test_a_paced_model_starts_its_next_call_when_the_pace_allows_it_and_not_at_the_next_tick(monkeypatch):
+    """NVIDIA, 2026-12-28: omni might start every 2.5 s, work was waiting, and it started every 3.7 s."""
+    import asyncio
+    from intello import taskworker
+    monkeypatch.setattr(taskworker, "TICK_S", 30)
+    monkeypatch.setattr(taskworker, "PROBE_HOURS", 0)
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"]["max_concurrency"] = 9
+    e = Env(env=ENV3, reg=reg)
+    with e.gate._db() as c:
+        c.execute("INSERT INTO pacing (key, cap_interval, interval, last_call, last_change) VALUES ('a1/small', 1, 1, 0, ?)", (e.t[0],))
+    calls = []
+
+    async def caller(c, messages, max_tokens, **kw):
+        if c.model.name == "small":                                         # not the canary of another model
+            calls.append(e.t[0])
+        await asyncio.sleep(60)
+    e.worker.caller = caller
+    for i in range(6):
+        e.submit(kind="k", key=f"k{i}", mode="idle", models=["small"])
+
+    async def go():
+        loop = asyncio.create_task(e.worker.run_forever())
+        began, t0 = asyncio.get_running_loop().time(), e.t[0]
+        while (gone := asyncio.get_running_loop().time() - began) < 4:
+            e.t[0] = t0 + gone
+            await asyncio.sleep(0.01)
+        loop.cancel()
+        for t in list(e.worker._tasks):
+            t.cancel()
+    e.run(go())
+    assert len(calls) >= 3 and all(b - a >= 0.99 for a, b in zip(calls, calls[1:]))

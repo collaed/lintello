@@ -13,6 +13,9 @@ Per candidate (account/model) we learn from failures (429, 5xx, timeouts):
   forgiving    after RELAX_S of clean running at the ceiling the ceiling relaxes by RELAX_F; once it would
                exceed the rate that originally failed, the memory is cleared (the trouble was transient).
 
+  hung calls   after a pause for calls that got no answer, one call goes first and the others wait for its result: a hung
+               call shows only after minutes, and until then every free slot would have gone to the same trouble
+
 Cooldown blocks every mode (hammering a failing service helps nobody); the recovery spacing only applies
 to normal and idle work, so an interactive call may still go through and test the water.
 """
@@ -28,6 +31,7 @@ STEP = 0.95            # each success shortens the spacing by 5 %
 BACKOFF_BASE_S, BACKOFF_MAX_S = 30.0, 3600.0
 RATE_WINDOW_S = 60.0   # window used to measure the pace that failed
 RELAX_S, RELAX_F = 900.0, 0.9
+FIRST_CALL_S = 120.0   # after a pause for hung calls the others wait at most this long for the first one
 STREAK_FORGIVES = 5    # this many successes in a row take one failure off the counter
 
 
@@ -73,6 +77,9 @@ class Pacer:
                 return True, None, ""
             if now < r["cooldown_until"]:
                 return False, r["cooldown_until"], f"cooling down after {max(r['fails'], r['in_a_row'])} failure(s) ({r['reason']})"
+            if (r["reason"] == "timeout" and r["fails"] and r["in_a_row"] and mode != "interactive"
+                    and r["last_call"] >= r["cooldown_until"] and now < r["last_call"] + FIRST_CALL_S):
+                return False, r["last_call"] + FIRST_CALL_S, "one call at a time after hung calls, until one is answered"
             if r["cap_interval"] is None:
                 return True, None, ""
             self._relax(c, r, now)
@@ -160,8 +167,10 @@ class Pacer:
             interval = r["interval"]
             if r["cap_interval"] and now >= r["cooldown_until"]:
                 interval = max(r["cap_interval"], interval * STEP)   # speed up gently, never past the ceiling
-            c.execute("UPDATE pacing SET fails=?, streak=?, interval=?, in_a_row=0 WHERE key=?",
-                      (fails, streak, interval, key))
+            # an answer that arrives in a pause for hung calls belongs to an older call: the first call after it still decides
+            hung = r["reason"] == "timeout" and now < r["cooldown_until"]
+            c.execute("UPDATE pacing SET fails=?, streak=?, interval=?, in_a_row=? WHERE key=?",
+                      (fails, streak, interval, r["in_a_row"] if hung else 0, key))
 
     def _relax(self, c, r, now):
         """Clean running at the ceiling for RELAX_S lets the ceiling creep back up; past the old failing rate, forget."""

@@ -2138,6 +2138,30 @@ def test_one_hung_call_does_not_slow_an_account_down_but_two_in_a_row_do():
     assert e.gate.pacer.state(cand(e, "mid").key)["state"] == "cooling"
 
 
+def test_after_a_pause_for_hung_calls_one_call_goes_first():
+    """qwen on NVIDIA, 2026-12-28: after each pause 5 to 9 calls started together and hung for 2 minutes each."""
+    e = env3()
+    small = cand(e, "small")
+    ok = lambda mode="idle": e.gate.check(small, 10, mode).allowed
+    e.gate.failed(small, None, "timeout")
+    e.gate.started(small)
+    assert ok()                                                          # a lone hang changes nothing
+    e.t[0] = e.gate.failed(small, None, "timeout") - 1                    # the second one: a pause
+    e.gate.succeeded(small)                                              # a call from before the pause: slow, but answered
+    e.t[0] += 2
+    assert ok()
+    e.gate.started(small)
+    assert not ok() and not ok("normal") and ok("interactive")          # the others wait for this one
+    e.gate.succeeded(small)
+    assert ok()                                                          # answered: back to normal
+    e.gate.failed(small, None, "timeout")
+    e.t[0] = e.gate.failed(small, None, "timeout") + 1
+    e.gate.started(small)
+    assert not ok()
+    e.t[0] += 121                                                        # its result got lost (a restart): the next one goes
+    assert ok()
+
+
 def test_a_task_whose_call_hung_is_tried_again_at_once():
     """Seen live: 33 tasks waited 32 to 83 s after a hang. And over a week 13 of 103 second tries on the same model hung
     again, 2 minutes each, but only 2 of 170 on another one."""

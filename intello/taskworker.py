@@ -454,6 +454,7 @@ class Worker:
                         queued = [q for q in queued if q["task_id"] != row["task_id"]]
                         self._spawn(claimed, cand)
                         begun.add(cand.key)
+                        self.wake.set()             # one task per model and pass: the next pass may start more
                 elif idle_ok and cand.model.kind == "llm" and self.gate.check(cand, 0, "idle", now).allowed and now - self._last_waste.get(cand.key, 0) >= 60:
                     self._last_waste[cand.key] = now
                     s.note_wasted(cand, now)

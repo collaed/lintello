@@ -2412,3 +2412,31 @@ def test_a_text_task_leaves_the_daily_calls_of_a_vision_model_to_waiting_image_t
     assert ran(limits=[{"unit": "requests", "amount": 30, "per": "minute", "mode": "rolling"}]) == "text"    # not scarce
     assert ran(mode="normal") == "text"
     assert ran(waited=200) == "text"
+
+
+def test_free_slots_fill_without_waiting_for_the_next_tick(monkeypatch):
+    """NVIDIA, 2026-12-28: 3 calls running, 15 slots for idle work and 18 summaries queued, but one start every 2.3 s."""
+    import asyncio
+    from intello import taskworker
+    monkeypatch.setattr(taskworker, "TICK_S", 30)
+    monkeypatch.setattr(taskworker, "PROBE_HOURS", 0)
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"]["max_concurrency"] = 4
+    e = Env(env=ENV3, reg=reg)
+    calls = []
+
+    async def caller(c, messages, max_tokens, **kw):
+        calls.append(c.model.name)
+        await asyncio.sleep(60)
+    e.worker.caller = caller
+    for i in range(5):
+        e.submit(kind="k", key=f"k{i}", mode="idle", models=["small"])
+
+    async def go():
+        loop = asyncio.create_task(e.worker.run_forever())
+        await asyncio.sleep(2)
+        loop.cancel()
+        for t in list(e.worker._tasks):
+            t.cancel()
+    e.run(go())
+    assert calls == ["small"] * 3                                           # three of the four slots are for idle work

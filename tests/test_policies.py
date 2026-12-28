@@ -2421,9 +2421,29 @@ def test_refusals_of_a_busy_service_do_not_make_the_pause_after_another_failure_
         assert p.failure("k", [], None, "429", now, pace=False) == now + 30
         now += 60
         p.success("k", now)
-    assert p.failure("k", [], None, "HTTP 502", now, pace=False) == now + 30
+    assert p.failure("k", [], None, "HTTP 500", now, pace=False) == now + 30
     now += 60
-    assert p.failure("k", [], None, "HTTP 502", now, pace=False) == now + 60    # these do count
+    assert p.failure("k", [], None, "HTTP 500", now, pace=False) == now + 60    # these do count
+
+
+def test_a_lone_bad_gateway_changes_nothing_but_two_in_a_row_make_a_pause():
+    """omni on NVIDIA, 2026-12-28: 40 lone 502s in 3 days; all 167 calls under way at the time were answered, and so was every next one."""
+    e = env3()
+    small = cand(e, "small")
+    state = lambda: e.gate.pacer.state(small.key)
+    for _ in range(7):
+        e.gate.record(small, 10, "idle")
+        e.t[0] += 5
+    e.t[0] = e.gate.failed(small, None, "429") + 1
+    for _ in range(40):
+        e.gate.succeeded(small)
+    pace = state()["current_interval_s"]
+    e.gate.failed(small, None, "HTTP 502")
+    assert state()["state"] == "recovering" and state()["current_interval_s"] == pace      # no pause, no slow start
+    e.gate.succeeded(small)
+    for _ in range(2):
+        e.gate.failed(small, None, "HTTP 502")
+    assert state()["state"] == "cooling"
 
 
 def test_a_text_task_leaves_the_daily_calls_of_a_vision_model_to_waiting_image_tasks():

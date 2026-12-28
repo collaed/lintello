@@ -118,7 +118,8 @@ class Pacer:
             r = self._get(c, key)
             if r and now < r["cooldown_until"] and not (reason == "429" and pace):     # was under way when the pause began: the same trouble
                 return r["cooldown_until"]
-            if reason == "timeout" and not (r and (r["fails"] or r["in_a_row"])):      # one hung call: remember it, nothing more
+            # one hung call or bad gateway: remember it, nothing more (after 40 of 40 lone 502s of a model all calls went well)
+            if reason in ("timeout", "HTTP 502") and not (r and (r["fails"] or r["in_a_row"])):
                 c.execute("INSERT INTO pacing (key, fails, streak, cooldown_until, last_call, last_change, reason, in_a_row) VALUES "
                           "(?,0,0,0,0,?,?,1) ON CONFLICT(key) DO UPDATE SET in_a_row=1, reason=excluded.reason", (key, now, reason))
                 return now

@@ -72,7 +72,7 @@ class Pacer:
             if not r:
                 return True, None, ""
             if now < r["cooldown_until"]:
-                return False, r["cooldown_until"], f"cooling down after {r['fails']} failure(s) ({r['reason']})"
+                return False, r["cooldown_until"], f"cooling down after {max(r['fails'], r['in_a_row'])} failure(s) ({r['reason']})"
             if r["cap_interval"] is None:
                 return True, None, ""
             self._relax(c, r, now)
@@ -115,7 +115,8 @@ class Pacer:
                 c.execute("INSERT INTO pacing (key, fails, streak, cooldown_until, last_call, last_change, reason, in_a_row) VALUES "
                           "(?,0,0,0,0,?,?,1) ON CONFLICT(key) DO UPDATE SET in_a_row=1, reason=excluded.reason", (key, now, reason))
                 return now
-            fails = (r["fails"] if r else 0) + 1
+            busy = reason == "429" and not pace         # costs nothing: not one of the failures that make a later pause longer
+            fails = (r["fails"] if r else 0) + (0 if busy else 1)
             # the pace that just failed: what we measured, or the ramped pace we were holding, whichever was slower
             # (refused again at the first call after a pause: the block still stands, which says nothing about our pace)
             held = r["interval"] if pace and r and r["cap_interval"] and now >= r["cooldown_until"] and not r["in_a_row"] else 0
@@ -129,7 +130,7 @@ class Pacer:
             else:
                 # a busy service that refuses now and then answers in between: only refusals in a row make the pause longer.
                 # Other failures cost a slot and time, so all of them count
-                cool = back(in_a_row if reason == "429" and not pace else fails)
+                cool = back(in_a_row if busy else max(fails, in_a_row))
             until = now + cool
             c.execute("""INSERT INTO pacing (key, fails, streak, cooldown_until, fail_interval, cap_interval, interval,
                 last_call, last_change, reason, in_a_row) VALUES (?,?,?,?,?,?,?,?,?,?,?)

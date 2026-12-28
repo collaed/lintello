@@ -2369,3 +2369,17 @@ def test_a_free_better_model_is_left_one_task_not_the_whole_queue():
     row, ids = ran(3)
     assert row["task_id"] == ids[1]                                         # it can take the first one only
     assert ran(3, provider="p1", accounts=["a1"])[0] is None                # one account, one shared slot: the better model uses it
+
+
+def test_refusals_of_a_busy_service_do_not_make_the_pause_after_another_failure_longer(tmp_path):
+    """NVIDIA, 2026-12-28: laguna, refused 65 times among good answers, was paused for an hour by a single 502."""
+    from intello import pacer
+    p = pacer.Pacer(str(tmp_path / "p.db"), clock=lambda: 0, rng=lambda: 0)
+    now = 1000.0
+    for _ in range(20):
+        assert p.failure("k", [], None, "429", now, pace=False) == now + 30
+        now += 60
+        p.success("k", now)
+    assert p.failure("k", [], None, "HTTP 502", now, pace=False) == now + 30
+    now += 60
+    assert p.failure("k", [], None, "HTTP 502", now, pace=False) == now + 60    # these do count

@@ -256,12 +256,12 @@
    "limits": [
     {
      "unit": "requests",
-     "amount": 36,
+     "amount": 39,
      "mode": "rolling",
      "per": "minute"
     }
    ],
-   "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 36 a minute is our own ceiling (at 30: no 429 in 17,900 calls in 24 hours, 2026-12-27)"
+   "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 39 a minute is our own ceiling, counted from the start of a call (at 36: no refusal of the main model in 43 minutes at 31 a minute, 2026-12-28)"
   },
   "kilo": {
    "provider": "kilo",

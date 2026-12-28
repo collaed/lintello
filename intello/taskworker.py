@@ -380,9 +380,9 @@ class Worker:
                 else:
                     s.fail(tid, "no_capable_model", f"{cand.model.name} is gone and no other model fits", retryable=False)
             elif e.kind == "network" and s.row(tid)["attempts"] == 1 < row["max_attempts"]:
-                # one hung call says little about the model: at once again, elsewhere only if the model is cooling down
-                cooling = self.gate.pacer.state(cand.key)["state"] == "cooling" and row["affinity"] != "require"
-                s.retry_later(tid, 0, exclude_model=cand.model.name if cooling and self._others_left(row, out, cand) else None)
+                # at once again, on another model: on the same one 13 of 103 second tries hung too, elsewhere 2 of 170
+                other = row["affinity"] == "none" and self._others_left(row, out, cand)
+                s.retry_later(tid, 0, exclude_model=cand.model.name if other else None)
             else:
                 if e.kind == "auth":
                     self._park_account(cand, e)

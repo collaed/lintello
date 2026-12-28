@@ -2122,7 +2122,8 @@ def test_one_hung_call_does_not_slow_an_account_down_but_two_in_a_row_do():
 
 
 def test_a_task_whose_call_hung_is_tried_again_at_once():
-    """Seen live: 33 tasks waited 32 to 83 s after a hang and then went to another model, while theirs answered again."""
+    """Seen live: 33 tasks waited 32 to 83 s after a hang. And over a week 13 of 103 second tries on the same model hung
+    again, 2 minutes each, but only 2 of 170 on another one."""
     e = env3()
     calls = []
 
@@ -2137,16 +2138,22 @@ def test_a_task_whose_call_hung_is_tried_again_at_once():
     e.run(e.cycle())
     assert e.store.row(t["task_id"])["status"] == "queued" and calls == ["small"]
     e.run(e.cycle())                                                    # no time has passed
-    assert e.store.row(t["task_id"])["status"] == "done" and calls == ["small", "small"]
+    assert e.store.row(t["task_id"])["status"] == "done" and calls == ["small", "mid"]
+    calls.clear()
+    e.gate.succeeded(cand(e, "small"))                                  # else the next hang is its second in a row: a pause
+    _, t = e.submit(key="g", mode="interactive", group="book", affinity="prefer")
+    e.run(e.cycle())
+    e.run(e.cycle())
+    assert calls == ["small", "small"]                                  # a group keeps its model
     calls.clear()
     hang = {1, 2}
-    _, t = e.submit(key="b", mode="interactive")
+    _, t = e.submit(key="b", mode="interactive", models=["small"])      # no other model may take it
     e.run(e.cycle())
     e.run(e.cycle())
     e.run(e.cycle())
     r = e.store.row(t["task_id"])
-    assert r["status"] == "queued" and calls == ["small", "small"]      # the second hang waits and leaves the model alone
-    assert r["retry_at"] > T0 and json.loads(r["excluded_models"]) == ["small"]
+    assert r["status"] == "queued" and calls == ["small", "small"]      # the second hang waits
+    assert r["retry_at"] > T0
 
 
 def test_the_scheduler_reacts_at_once_to_a_new_task_and_a_freed_slot(monkeypatch):

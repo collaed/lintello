@@ -1683,6 +1683,7 @@ def test_a_limit_per_minute_keeps_only_two_calls_for_interactive_work():
         e = Env(env=ENV3, reg=r)
         small = cand(e, "small")
         while e.gate.check(small, 10, mode).allowed:
+            e.gate.started(small)
             e.gate.record(small, 10, mode)
         left[mode] = e.gate.snapshot()[0]["rules"][0]["remaining"]
         assert e.gate.check(small, 10, "interactive").allowed
@@ -2445,6 +2446,25 @@ def test_a_limit_per_minute_counts_calls_when_they_start_and_not_when_they_are_a
     for _ in range(10):
         e.gate.record(small, 10, "idle")                                    # the late answers use up nothing now
     assert allowed()
+
+
+def test_the_first_minute_after_a_restart_counts_earlier_answers_and_new_starts():
+    """NVIDIA, 2026-12-28 20:58: 50 s after a restart omni was refused, because the calls under way were not counted yet."""
+    from intello.quota import Gate
+    reg = copy.deepcopy(REG3)
+    reg["accounts"]["a1"].update(max_concurrency=30, limits=[{"unit": "requests", "amount": 10, "mode": "rolling", "per": "minute"}])
+    e = Env(env=ENV3, reg=reg)
+    small = cand(e, "small")
+    for _ in range(4):
+        e.gate.started(small)
+        e.gate.record(small, 10, "idle")
+    e.t[0] += 5
+    gate = Gate(e.reg, e.gate.db_path, clock=e.gate.clock, env=ENV3)
+    e.t[0] += 5
+    for _ in range(6):
+        assert gate.check(small, 10, "interactive").allowed
+        gate.started(small)
+    assert not gate.check(small, 10, "interactive").allowed
 
 
 def test_a_lone_bad_gateway_changes_nothing_but_two_in_a_row_make_a_pause():

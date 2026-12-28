@@ -387,8 +387,9 @@ class Gate:
         else:
             start, nxt = now - rule.window_s, None
         rows = self._rows(acct, scope, start)
-        if rule.unit == "requests" and rule.mode == "rolling" and rule.window_s <= 60 and start >= self._since:
-            rows = [{"ts": t} for t, m in self._begun.get(acct, ()) if t >= start and scope in (None, m)]
+        if rule.unit == "requests" and rule.mode == "rolling" and rule.window_s <= 60:      # answers count only from before a restart
+            rows = [r for r in rows if r["ts"] < self._since] + [
+                {"ts": t} for t, m in self._begun.get(acct, ()) if t >= start and scope in (None, m)]
         units = [1 if rule.unit == "requests" else r[rule.unit] for r in rows]
         used = float(sum(units))
         remaining = rule.amount - used

@@ -1088,9 +1088,28 @@ class TaskStore:
         for r in elig:
             if (self.gate_allows(r, cand, now) and not self._prefer_waits(r, cand, now)
                     and not self._outpaced(r, cand, now) and not self._outclassed(r, cand, now, left)
-                    and not self._unproven(r, cand, now)):
+                    and not self._unproven(r, cand, now) and not self._leaves_to_images(r, cand, now, queued)):
                 return r
         return None
+
+    def _scarce_vision(self, cand) -> bool:
+        return "vision" in cand.model.features and any(rule.window_s >= 86400 for rule, _ in self.gate._rules(cand))
+
+    def _leaves_to_images(self, r, cand, now, queued) -> bool:
+        """The daily calls of a model that sees images go to waiting image tasks: an idle text task leaves them for up to
+        BUSY_GRACE_S, when a model that is not needed for images can take it within a minute."""
+        if (r["mode"] != "idle" or '"vision"' in r["needs"] or now - max(r["queued_at"], r["retry_at"]) >= BUSY_GRACE_S
+                or not self._scarce_vision(cand)):
+            return False
+        if not self.gate.once(("images", cand.key), lambda: any(
+                '"vision"' in q["needs"] and self.static_ok(q, cand) and self.gate_allows(q, cand, now) for q in queued)):
+            return False
+        for other in self._cands():
+            if other.model.name != cand.model.name and not self._scarce_vision(other) and self.static_ok(r, other):
+                d = self.gate.check(other, r["context_tokens"], "idle", now)
+                if d.allowed or d.wait_until and d.wait_until <= now + 60:
+                    return True
+        return False
 
     def _prefer_waits(self, r, cand, now) -> bool:
         """affinity: prefer -> leave the task for the group's model, for at most affinity_wait_s since it was queued."""

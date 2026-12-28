@@ -2383,3 +2383,32 @@ def test_refusals_of_a_busy_service_do_not_make_the_pause_after_another_failure_
     assert p.failure("k", [], None, "HTTP 502", now, pace=False) == now + 30
     now += 60
     assert p.failure("k", [], None, "HTTP 502", now, pace=False) == now + 60    # these do count
+
+
+def test_a_text_task_leaves_the_daily_calls_of_a_vision_model_to_waiting_image_tasks():
+    """Google, 2026-12-28: 325 of its first 800 calls of the day went to urgent summaries that NVIDIA could start at once,
+    while 1,400 covers waited for the few models that see images."""
+    img = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    day = [{"unit": "requests", "amount": 500, "per": "day", "mode": "fixed"}]
+
+    def ran(limits=day, small_free=True, mode="idle", image=True, waited=0):
+        reg = copy.deepcopy(REG3)
+        reg["models"]["mid"]["features"] = [*reg["models"]["mid"]["features"], "vision"]
+        reg["models"]["mid"]["limits"] = limits
+        del reg["models"]["big"]
+        e = Env(env=ENV3, reg=reg)
+        if not small_free:
+            e.gate.hold(cand(e, "small"), e.t[0] + 3600, "429")
+        text = e.submit(kind="write", key="t", mode=mode, priority=60)[1]["task_id"]
+        if image:
+            e.submit(kind="cover", key="i", mode="idle", priority=30, input={"images": [img]})
+        e.t[0] += waited
+        with e.gate.one_pass():
+            row = e.store.next_for(cand(e, "mid"))
+        return "text" if row and row["task_id"] == text else row and "image"
+    assert ran() == "image"
+    assert ran(image=False) == "text"
+    assert ran(small_free=False) == "text"                                  # no other model for it
+    assert ran(limits=[{"unit": "requests", "amount": 30, "per": "minute", "mode": "rolling"}]) == "text"    # not scarce
+    assert ran(mode="normal") == "text"
+    assert ran(waited=200) == "text"

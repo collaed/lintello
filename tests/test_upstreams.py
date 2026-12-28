@@ -270,7 +270,7 @@ def test_the_end_of_a_daily_allowance_is_known_from_cloudflare_and_google(body, 
     e = make(lambda r: httpx.Response(429, json=body), lib={})
     t, start = ask(e), e.t[0]
     e.run(e.cycle())
-    until = start + wait if wait else start + 86400 - start % 86400
+    until = start + (wait or 1800)
     assert tasks.parse_ts(result(e, t)["held_until"]) == pytest.approx(until, abs=2)
     assert e.gate.pacer.state("up:lib/up:lib") == {"state": "normal"}
 

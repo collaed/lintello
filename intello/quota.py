@@ -232,14 +232,17 @@ class Gate:
             self._stated[(cand.account.name, cand.quota_model)] = (e.daily_limit, now)
             with self._db() as c:
                 c.execute("INSERT OR REPLACE INTO stated_limits VALUES (?,?,?,?)", (cand.account.name, cand.quota_model, e.daily_limit, now))
-        else:
+        elif "daily free allocation" not in e.message.lower():      # Cloudflare's daily allowance
             self.failed(cand, e.retry_after and min(e.retry_after, wait), "429", now)
         self.hold(cand, now + wait, "429", "quota")
 
     def release(self, account: str, model: str | None = None) -> int:
-        """Operator override: lift the holds of an account (e.g. credit was topped up), or of one of its models."""
+        """Operator override: lift the holds of an account (e.g. credit was topped up), or of one of its models, and the
+        pause of the pacer that began with the same refusal."""
         m = self.reg.models.get(model)
         with self._db() as c:
+            c.execute("UPDATE pacing SET cooldown_until=0, in_a_row=0 WHERE key=? OR (? IS NULL AND substr(key, 1, ?)=?)",
+                      (f"{account}/{model}", model, len(account) + 1, account + "/"))
             return c.execute("DELETE FROM holds WHERE account=? AND (? IS NULL OR model IN (?, ?))",
                              (account, model, model, m.quota_of if m else None)).rowcount
 

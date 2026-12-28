@@ -74,10 +74,15 @@ _DELAY = re.compile(r'"retryDelay":\s*"([\d.]+)s"')
 _RESETS = re.compile(r"resets at (\d{4}-\d\d-\d\d)[ t](\d\d:\d\d)(?::\d\d)? ?utc")      # Munito: "It resets at 2026-12-27 00:00 UTC"
 
 
+# Cloudflare documents a reset at 00:00 UTC, but seems to count the last 24 hours: it refused twice just after midnight
+# (3,454 and 5,532 neurons in the new day, about 12,000 in 24 hours) and never below 10,000 in 24 hours
+CLOUDFLARE_WAIT_S = 1800
+
+
 def stated_reset(body: str, now: float) -> float | None:
-    """The time (epoch) at which the refusal says a used-up daily limit is free again."""
-    if "daily free allocation" in body.lower():              # Cloudflare 3036: free again at 00:00 UTC
-        return now + 86400 - now % 86400
+    """The time (epoch) at which a used-up daily limit is worth asking again: as the refusal says, where it says so."""
+    if "daily free allocation" in body.lower():              # Cloudflare 3036
+        return now + CLOUDFLARE_WAIT_S
     if _DAILY.search(body) and _DELAY.search(body):          # Google
         return now + float(_DELAY.search(body)[1])
     m = _RESETS.search(body.lower())
@@ -91,8 +96,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
     msg = body[:300]
     if status == 429 and not ra and "limit: 0" in low:   # the model has no free quota at all: waiting will not help
         return ProviderError("no_quota", status, msg, None, h)
-    if status == 429 and "daily free allocation" in low:      # Cloudflare 3036, no header: free again at 00:00 UTC
-        ra = 86400 - time.time() % 86400
+    if status == 429 and "daily free allocation" in low:      # Cloudflare 3036, no header
+        ra = CLOUDFLARE_WAIT_S
     shared = _SHARED.search(body) if status == 429 else None   # OpenRouter: one limit for all free models, reset in ms
     if shared:
         return ProviderError("rate_limit", status, msg, max(int(shared.group(1)) / 1000 - time.time(), 1.0), h, account=True)

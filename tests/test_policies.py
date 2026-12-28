@@ -959,9 +959,22 @@ def test_among_equal_tiers_the_cheaper_model_of_a_credit_account_goes_first():
     assert view(e, t)["model_used"] == "cheap"
 
 
-def test_the_free_allowance_used_up_waits_until_midnight_utc():
+def test_a_used_up_free_allowance_is_asked_again_every_half_hour_and_teaches_no_pace():
+    """Cloudflare counts the last 24 hours, not the day: refused at 00:33 UTC with half of the new day's allowance unused."""
     x = llmcall.classify(429, "You have used up your daily free allocation of 10,000 neurons.", {})
-    assert x.kind == "rate_limit" and 0 < x.retry_after <= 86400
+    assert x.kind == "rate_limit" and x.retry_after == 1800
+    e = env3()
+    small = cand(e, "small")
+    for _ in range(4):
+        e.gate.started(small, e.t[0])
+        e.gate.record(small, 10, "idle", now=e.t[0])
+        e.t[0] += 5
+    for _ in range(3):                      # refused again and again: the wait stays the same
+        e.gate.refused(small, x)
+        assert not e.gate.check(small, 100, "interactive").allowed
+        assert e.gate.pacer.state(small.key) == {"state": "normal"}
+        e.t[0] += 1801
+        assert e.gate.check(small, 100, "interactive").allowed
     assert llmcall.classify(403, "Model requires Workers Paid plan", {}).kind == "no_access"
 
 
@@ -1479,8 +1492,20 @@ def test_a_refusal_that_states_the_daily_limit_is_read():
     assert llmcall.classify(429, G429.replace("limit: 20", "limit: 0"), {}).kind == "no_quota"
 
 
+def test_lifting_a_hold_also_ends_the_pause_of_the_pacer():
+    """Seen live: 13 holds lifted, and every model stayed blocked by the pause that began with the same refusal."""
+    e = env3()
+    small, mid = cand(e, "small"), cand(e, "mid")
+    for c in (small, mid):
+        e.gate.refused(c, llmcall.classify(429, "slow down", {"retry-after": "5000"}))
+    assert e.gate.release(small.account.name, "small") == 1
+    assert e.gate.check(small, 100, "interactive").allowed and not e.gate.check(mid, 100, "interactive").allowed
+    e.gate.release(mid.account.name)
+    assert e.gate.check(mid, 100, "interactive").allowed
+
+
 def test_a_used_up_day_reported_just_after_the_reset_is_asked_again_soon():
-    r = copy.deepcopy(REG3)                                             # Cloudflare, 6 minutes after 00:00: it still counted the old day
+    r = copy.deepcopy(REG3)                                             # 6 minutes after 00:00: it still counts the old day
     r["accounts"]["a1"]["limits"] = [{"unit": "credits", "amount": 10000, "per": "day", "mode": "fixed"}]
     e = Env(env=ENV3, reg=r)
     small, midnight = cand(e, "small"), T0 - T0 % 86400 + 86400

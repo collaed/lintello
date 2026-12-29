@@ -33,6 +33,7 @@ STALLED_S = 60.0                 # no complete pass for this long: /ping and /he
 PROBE_HOURS = float(os.environ.get("INTELLO_PROBE_HOURS", "6"))
 CALLBACK_TIMEOUT_S = 10
 PROBE_TIMEOUT_S = 20
+CANARY_LOOK_S = 15          # looking which model is due means asking the gate about every one of them
 CANARY_TIMEOUT_S = 120      # healthy models have taken 47 s for 100 tokens; two timeouts block a model for hours
 HTTP_MAX_BYTES = 5_000_000
 REASONING_HEADROOM = 2000     # extra max_tokens for a model seen to spend them on reasoning before it answers
@@ -144,6 +145,7 @@ class Worker:
         self._stop = False
         self._paused_until = 0.0
         self._probing = False
+        self._canary_looked = 0.0
         self.last_pass: float | None = None     # end of the last complete pass (None: the loop has not started)
 
     # ---- provider call -------------------------------------------------
@@ -629,7 +631,9 @@ class Worker:
     async def _probe_bg(self):
         try:
             await self.probe()
-            await self.run_canary()
+            if self.store.clock() - self._canary_looked >= CANARY_LOOK_S:
+                self._canary_looked = self.store.clock()
+                await self.run_canary()
             if self.custodian:
                 await self.custodian.run_if_due()
         except Exception:

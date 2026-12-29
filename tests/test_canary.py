@@ -134,3 +134,13 @@ def test_release_hold_endpoint():
     assert c.delete("/api/v1/admin/holds/a2").json()["released"] == 1
     assert e.gate.held_until(cand(e, "mid")) is None
     assert c.delete("/api/v1/admin/holds/nope").status_code == 404
+
+
+def test_looking_for_a_model_to_check_is_not_done_after_every_pass():
+    """121 models were asked after each pass, several times a second: a fifth of the service's only thread, for checks that are hours apart."""
+    e, asked = make({}), []
+    e.store.canary.due = lambda cands, now: asked.append(now) or []
+    for step in (0, 1, 5, 14, 15, 16, 29, 30):
+        e.t[0] = T0 + step
+        e.run(e.worker._probe_bg())
+    assert [t - T0 for t in asked] == [0, 15, 30]

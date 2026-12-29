@@ -102,6 +102,16 @@
    "data_policy": {
     "trains_on_inputs": "unknown"
    }
+  },
+  "dlnew": {
+   "base_url": "https://api.dl.new/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "its limits page: prompts and completions are not stored"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   }
  },
  "accounts": {
@@ -349,6 +359,25 @@
     }
    ],
    "limits_source": "their documentation, 2026-12-29: one call every 2 seconds per key, no daily limit; Ceres is paid"
+  },
+  "dlnew": {
+   "provider": "dlnew",
+   "key_env": [
+    "DLNEW_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "tokens",
+     "amount": 90000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "terms and /v1/usage, 2026-12-29: the free '10M tokens a week' assume 95.5% cached input; not cached that is 641,000 a week (Monday 00:00 UTC), here a seventh of it each day. A spent week pauses, nothing is billed"
   }
  },
  "models": {
@@ -1923,6 +1952,27 @@
     "text"
    ],
    "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash-1214@dlnew": {
+   "provider": "dlnew",
+   "model": "deepseek/deepseek-v4.1-flash-1214",
+   "tier": "medium",
+   "accounts": [
+    "dlnew"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
    "probation": true,
    "limits": [],
    "limits_source": "account",

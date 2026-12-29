@@ -158,7 +158,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 | Field | Meaning |
 |---|---|
-| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`, `munito`, `agnes`, `zai`, `merkium`) |
+| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`, `munito`, `agnes`, `zai`, `merkium`, `dlnew`) |
 | `exclude_providers` | deny-list |
 | `models` | exact model names from `GET /models` (their order is also the start order for a group, 5b) |
 | `exclude_models` | model names to leave out. For a **second opinion** send the same task under a new `key` (e.g. `<key>/2`) with `exclude_models: ["<model_used of the first answer>"]`: no score, no `replace` and no change to the prompt needed, and the first answer stays |
@@ -415,7 +415,7 @@ HTTP body: `{"error": {"code", "message", …}}`.
 
 ## 12. Current deployment notes
 
-- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), Munito, Kilo (no key), Agnes, Z.ai and Merkium (since 2026-12-29, on probation until their test calls pass), NVIDIA (hosted trial models; terms are for evaluation, limits unpublished), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
+- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), Munito, Kilo (no key), Agnes, Z.ai, Merkium and dl.new (since 2026-12-29, on probation until their test calls pass), NVIDIA (hosted trial models; terms are for evaluation, limits unpublished), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
 - Declared limits and reset times are unverified except where `source` is `header` (Groq). Google and OpenRouter send no rate-limit headers, so their counts are local.
 - The header probe makes one 1-token call per LLM account every 6 hours (`INTELLO_PROBE_HOURS`, 0 = off).
 - The old synchronous routes report their usage and provider headers to the same gate when the full application runs; the lean deployment has no synchronous routes.

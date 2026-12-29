@@ -52,6 +52,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | agnes | agnes | AGNES_API_KEY | 20 req/minute rolling, no daily limit stated; only `agnes-3.0-flash` is free |
 | zai | zai | ZAI_API_KEY | per-model only: 40 (glm-4.7-flash) and 25 (glm-4.5-flash) req/minute, measured, often overloaded |
 | merkium | merkium | MERKIUM_API_KEY | one request every 2 s; Charon and Neptune are free, Ceres is not |
+| dlnew | dlnew | DLNEW_API_KEY | 90000 tok/day fixed (reset 00:00 UTC), a seventh of the weekly allowance |
 
 ## Routable models (`config/models.json`)
 
@@ -114,6 +115,7 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | glm-4.5-flash@zai | `glm-4.5-flash` | lite | 128k | 64k | json, text | zai | 25 req/minute, measured; on probation |
 | charon-1.2@merkium | `charon-1.2` | lite | 1M | 16k | json, text | merkium | on probation |
 | neptune-1.1@merkium | `neptune-1.1` | lite | 1M | 16k | json, text | merkium | on probation |
+| deepseek-v4.1-flash-1214@dlnew | `deepseek/deepseek-v4.1-flash-1214` | medium | 1M | 64k | json, reasoning, text, vision | dlnew | on probation; about 25 calls a day |
 
 ## Free-allotment models discovered but not enabled
 

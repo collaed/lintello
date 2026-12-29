@@ -75,11 +75,11 @@ class Perf:
         self._forget(model, kind, good=outcome == "ok")
 
     def _forget(self, model, kind, good: bool):
-        """Drop the kept figures that one run or score changes. Not the ceiling after a good one: that can only raise it, which
-        may come a minute late, and working it out for every answer of a busy model kept the service at 100 % of a core."""
+        """Drop the kept figures that one run or score changes. After a good one, the ceiling and the fitness of a model with RECENT runs of
+        the kind stay for their minute: it hardly moves them, and working them out for every answer kept the service at 100 % of a core."""
         if not good:
             self._cache.pop(model, None)
-        for k in [k for k in self._fit if k[:2] == (model, kind)]:
+        for k in [k for k, v in self._fit.items() if k[:2] == (model, kind) and not (good and v[2])]:
             self._fit.pop(k, None)
 
     def learn_headroom(self, model: str, tokens: int):
@@ -250,7 +250,7 @@ class Perf:
                     "AND input_tokens BETWEEN ? AND ?", (model, kind, since, size / SIZE_SPAN, size * SIZE_SPAN)).fetchone()
                 share = (good + SIZE_PRIOR * share) / (near + SIZE_PRIOR)
         val = None if share is None else share * (1.0 if score is None else score) * standing
-        self._fit[(model, kind, step)] = (self.clock(), val)
+        self._fit[(model, kind, step)] = (self.clock(), val, n >= RECENT)
         return val
 
     def ceiling(self, model: str) -> int | None:
@@ -263,13 +263,18 @@ class Perf:
         return val
 
     def _compute(self, model):
-        rows = self._rows(model)
+        m = self.reg.models.get(model)
+        width = max(1, int(m.context_window * BAND_FRACTION)) if m else 1
+        with self._db() as c:           # counted by SQLite: a busy model has tens of thousands of runs (`bands` loads them all)
+            rows = c.execute("SELECT input_tokens/?, COUNT(*), SUM(outcome IN ('ok','truncated') AND COALESCE(score,1)>=0.5), "
+                             "MIN(CASE WHEN outcome='overflow' THEN input_tokens END) FROM runs WHERE model=? AND ts>? GROUP BY 1 ORDER BY 1",
+                             (width, model, self.clock() - WINDOW_DAYS * 86400)).fetchall()
         caps = []
-        overflow = [r["input_tokens"] for r in rows if r["outcome"] == "overflow"]
+        overflow = [low for *_, low in rows if low is not None]
         if overflow:
             caps.append(int(min(overflow) * OVERFLOW_MARGIN))
-        if len(rows) >= MIN_TOTAL:
-            solid = [b for b in self.bands(model) if b["n"] >= MIN_BAND]
+        if sum(n for _, n, *_ in rows) >= MIN_TOTAL:
+            solid = [{"from_tokens": b * width, "n": n, "success_rate": round(ok / n, 3)} for b, n, ok, _ in rows if n >= MIN_BAND]
             base = solid[:3]
             if base:
                 n = sum(b["n"] for b in base)

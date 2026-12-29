@@ -1421,6 +1421,26 @@ def test_the_wait_for_a_proven_model_ends_even_when_its_pause_is_renewed_again_a
     assert not e.store._unproven(r, cand(e, "small"), T0)
 
 
+def test_a_busy_model_does_not_make_the_ledger_count_its_whole_history_again_and_again():
+    """68,000 runs of one model were loaded for its ceiling every minute, and counted again for its fitness after every good answer: passes of
+    several seconds, and NVIDIA got 25 calls a minute instead of 32."""
+    e = env3()
+    window = e.reg.models["big"].context_window
+    for i in range(120):
+        e.perf.record("big", int(window * (0.01, 0.06, 0.11)[i % 3]), "ok", 1, 50, f"a{i}", "summary")
+    for i in range(30):
+        e.perf.record("big", int(window * 0.52), "ok" if i % 3 == 0 else "empty", 1, 50, f"b{i}", "summary")
+    e.perf._rows = lambda model: pytest.fail("every run was loaded")
+    assert e.perf.ceiling("big") == int(window * 0.05) * 10              # the band where it starts to fail
+    fit = e.perf.fitness("big", "summary", tokens=100)
+    real, opened = e.perf._db, []
+    e.perf._db = lambda: opened.append(1) or real()
+    e.perf.record("big", 100, "ok", 1, 50, "c", "summary")
+    assert e.perf.fitness("big", "summary", tokens=100) == fit and len(opened) == 1      # only the new run itself
+    e.perf.record("big", 100, "empty", 1, 0, "d", "summary")
+    assert e.perf.fitness("big", "summary", tokens=100) < fit            # a bad answer counts at once
+
+
 # ---- a client sizing its own work (issues #1 and #9) -----------------------
 def test_a_client_can_cap_its_own_idle_calls_per_day():
     e = env3()

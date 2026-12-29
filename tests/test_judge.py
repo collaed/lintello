@@ -155,6 +155,18 @@ def test_a_model_with_plenty_of_recent_marks_gets_no_more_for_now():
     assert len(e.asked) == 2
 
 
+def test_marks_that_are_still_waiting_count_too():
+    """Seen live: a model with 58 of its 60 marks had 47 more waiting for a free judge."""
+    e = make()
+    fill(e, "small", 58, mark=0.8)
+    for i in range(6):
+        e.submit(judge={"sample": 0.1}, models=["small"], kind="write", key=f"w{i}")
+    e.submit(judge={"sample": 0.1}, models=["mid"], kind="write", key="m")          # another model has its own count
+    for _ in range(12):
+        e.run(e.cycle())
+    assert e.perf.marks("small", "write", 3) == 60 and e.perf.marks("mid", "write", 3) == 1
+
+
 def test_marks_rank_models_that_the_clients_score_cannot_tell_apart():
     e = make()
     fill(e, "small", 20, 0.61)

@@ -31,10 +31,17 @@ class Judge:
                 self._keep(row, result, model)
             elif row["judge"]:
                 rule = json.loads(row["judge"])
-                if self.rng() < rule["sample"] and self.perf.marks(model, row["kind"], ENOUGH_DAYS) < ENOUGH:
+                if self.rng() < rule["sample"] and \
+                        self.perf.marks(model, row["kind"], ENOUGH_DAYS) + self._waiting(model, row["kind"]) < ENOUGH:
                     self._ask(row, text, result, model, rule.get("criteria"))
         except Exception:                          # never the client's problem
             log.warning("judge failed", exc_info=True)
+
+    def _waiting(self, model: str, kind: str) -> int:
+        """The marks asked for this model that no judge has given yet."""
+        with self.store._db() as c:
+            return sum((json.loads(r[0] or "null") or {}).get("of") == [model, kind] for r in c.execute(
+                "SELECT metadata FROM tasks WHERE client_id=? AND kind=? AND status IN ('queued','running')", ("cl_" + CLIENT, KIND)))
 
     def _ask(self, row, text, result, model, criteria):
         answer = result.get("text") or json.dumps(result.get("json"), ensure_ascii=False)
@@ -49,7 +56,8 @@ class Judge:
         f = json.loads(row["filters"]) if row["filters"] else {}
         try:
             self.store.submit(self.store.ensure_client(CLIENT), {
-                "kind": KIND, "key": row["task_id"], "system": SYSTEM, "prompt": "Mark this answer.", "input": {"text": body}, "metadata": {"answer": answer},
+                "kind": KIND, "key": row["task_id"], "system": SYSTEM, "prompt": "Mark this answer.", "input": {"text": body},
+                "metadata": {"answer": answer, "of": [model, row["kind"]]},
                 "min_tier": "large", "models": judges, "providers": f.get("providers"),
                 "exclude_providers": f.get("exclude_providers"), "data": f.get("data"), "mode": "idle", "priority": 0,
                 "group": f"{row['client_id']}/{row['kind']}"[:128], "affinity": "prefer",       # one judge, one scale

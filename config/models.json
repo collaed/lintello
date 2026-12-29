@@ -123,8 +123,8 @@
   "aethercomputee": {
    "base_url": "https://api.aethercomputee.com/v1",
    "data_policy": {
-    "trains_on_inputs": false,
-    "retention": "its console keeps prompts and answers for 30 days"
+    "trains_on_inputs": "unknown",
+    "retention": "30 days in its console; it says it does not train on inputs, but cannot answer for the third parties that run the models"
    },
    "request_defaults": {
     "reasoning_effort": "none"

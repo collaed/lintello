@@ -115,6 +115,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("no_access", status, msg, None, h)
     if status == 401 and "paid_model_auth_required" in low:   # Kilo, about a free model, gone minutes later: not our key
         return ProviderError("server", status, msg, ra, h)
+    if status == 403 and "model_unavailable_for_account" in low:      # Token Harbor, after too many calls at once
+        return ProviderError("rate_limit", status, msg, 3600, h)
     if status == 403 and _REFUSED.search(low):      # this text, not our key
         return ProviderError("content_refused", status, msg, None, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now

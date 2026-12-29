@@ -467,13 +467,13 @@
    "key_env": [
     "TOKENHARBOR_API_KEY"
    ],
-   "max_concurrency": 4,
+   "max_concurrency": 2,
    "limits": [
     {
      "unit": "requests",
-     "amount": 50,
+     "amount": 15,
      "mode": "rolling",
-     "per": "minute"
+     "per": "hour"
     },
     {
      "unit": "credits",
@@ -492,7 +492,7 @@
      727
     ]
    },
-   "limits_source": "its documentation: 60 requests a minute, 1,800 an hour, and an allowance by value for each 7 days (from Tuesday 17:29 UTC). Measured 2026-12-29 with /api/cli/free-tier: 60 calls worth $0.025 used 3%, so about $0.80 a week; here a seventh of $0.75 a day. One credit is a thousandth of a dollar at list price, averaged over peak and off-peak hours. A spent allowance refuses calls, ':free' models are never billed"
+   "limits_source": "its documentation: 60 requests a minute, 1,800 an hour, and an allowance by value for each 7 days (from Tuesday 17:29 UTC). Measured 2026-12-29 with /api/cli/free-tier: 60 calls worth $0.025 used 3%, so about $0.80 a week; here a seventh of $0.75 a day. One credit is a thousandth of a dollar at list price, averaged over peak and off-peak hours. A spent allowance refuses calls, ':free' models are never billed. After 115 calls within an hour it paused the model for our account, so here 15 an hour"
   }
  },
  "models": {

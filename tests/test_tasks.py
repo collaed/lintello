@@ -271,6 +271,13 @@ def test_a_zero_quota_429_parks_the_model_but_a_normal_429_does_not():
     assert v["status"] == "done" and v["model_used"] == "big" and e.gate.held_until(tiny) > T0 + 80000
 
 
+def test_a_model_paused_for_our_account_is_a_wait_and_not_a_bad_key():
+    """Token Harbor, 2026-12-29, after 90 calls in a few minutes."""
+    e = llmcall.classify(403, '{"error":{"message":"\'x:free\' is paused for your account right now. This is automatic and affects only this one '
+                         'model. Please try again later","type":"model_unavailable_for_account"}}', {})
+    assert (e.kind, e.retry_after, e.account) == ("rate_limit", 3600, False)
+
+
 REFUSED = '{"error":{"message":"Roleplaying (RP) requests are strictly not allowed","type":"policy_violation","code":"roleplay_not_allowed"}}'
 
 

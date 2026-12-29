@@ -55,7 +55,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | dlnew | dlnew | DLNEW_API_KEY | 90000 tok/day fixed (reset 00:00 UTC), a seventh of the weekly allowance |
 | opentyphoon | opentyphoon | OPENTYPHOON_API_KEY | 20 req/minute rolling, 6 at once (stated 200 a minute; 13 measured) |
 | aethercomputee | aethercomputee | AETHERCOMPUTEE_API_KEY | 4 req/minute rolling (stated 5, all models together), 1600000 tok/day fixed (reset 18:30 UTC); the owner claims the allowance by hand each day |
-| tokenharbor | tokenharbor | TOKENHARBOR_API_KEY | 50 req/minute rolling (stated 60), 107 thousandths of a dollar at list price/day fixed (reset 17:30 UTC), a seventh of the measured weekly allowance |
+| tokenharbor | tokenharbor | TOKENHARBOR_API_KEY | 15 req/hour rolling (stated 1,800, but it pauses the model after a burst), 107 thousandths of a dollar at list price/day fixed (reset 17:30 UTC), a seventh of the measured weekly allowance |
 
 ## Routable models (`config/models.json`)
 

@@ -1412,7 +1412,8 @@
    "cost_per_1k_output": 0,
    "request_defaults": {
     "reasoning_budget": 1000
-   }
+   },
+   "json_mode": true
   },
   "nemotron-3-nano-omni@nv": {
    "provider": "nvidia",

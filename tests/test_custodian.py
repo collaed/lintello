@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from test_tasks import Env, T0  # noqa: E402
 from test_policies import ENV3, REG3, cand  # noqa: E402
-from intello import custodian as cu, freelist, llmcall, registry  # noqa: E402
+from intello import custodian as cu, discover, freelist, llmcall, registry  # noqa: E402
 
 GOOD = '{"count": 42, "colour": "blue"}'
 CURATED = [("p1", "p1-1"), ("p2", "p2-1"), ("p3", "p3-1")]
@@ -78,6 +78,40 @@ def test_missing_models_are_reported_not_removed_and_a_failed_listing_proves_not
     e.found["status"]["p1"] = "1 chat models"
     assert e.run(e.cust.run())["not_listed"] == ["small"] and "small" in e.reg.models
     assert e.store.canary.blocked(cand(e, "small")) is None
+
+
+def test_a_free_model_that_newly_appears_is_reported_even_when_it_cannot_be_added():
+    """NVIDIA and Munito list no context size, and all of Kilo's models share one allowance: a new model there went unnoticed."""
+    e = make([rec("p1", "old", ctx=None)])
+    assert e.run(e.cust.run())["new_listed"] == {}                      # a first reading has nothing to compare with
+    e.found["models"] += [rec("p1", "org/new", ctx=None), rec("p1", "org/paid", ctx=None, free=False), rec("p2", "org/nova-70b")]
+    rep = e.run(e.cust.run())
+    assert rep["new_listed"] == {"p1": ["org/new"], "p2": ["org/nova-70b"]} and rep["added"] == ["nova-70b"]
+    e.found["models"], kept = [], e.found["models"]                     # a failed listing does not make everything new again
+    e.run(e.cust.run())
+    e.found["models"] = kept
+    assert e.run(e.cust.run())["new_listed"] == {}
+
+
+def test_a_provider_whose_models_share_one_allowance_gets_no_additions(monkeypatch):
+    monkeypatch.setattr(cu, "REPORT_ONLY", ("p1",))
+    e = make([rec("p1", "org/nova-70b"), rec("p2", "org/other-70b")])
+    assert e.run(e.cust.run())["added"] == ["other-70b"]
+
+
+def test_kilo_is_listed_without_a_key(monkeypatch):
+    seen = []
+
+    class R:
+        status_code = 200
+        json = staticmethod(lambda: {"data": [
+            {"id": "stealth/x", "isFree": True, "context_length": 1000, "architecture": {"output_modalities": ["text"]}},
+            {"id": "big/paid", "isFree": False, "context_length": 1000, "architecture": {"output_modalities": ["text"]}},
+            {"id": "lab/song", "isFree": True, "context_length": 1000, "architecture": {"output_modalities": ["audio"]}}]})
+    monkeypatch.setattr(discover.httpx, "get", lambda url, headers, timeout: seen.append((url, headers)) or R)
+    out = discover.discover({})
+    assert [(m["id"], m["free"]) for m in out["models"]] == [("stealth/x", True), ("big/paid", False)]
+    assert len(seen) == 1 and not seen[0][1] and out["status"]["munito"] == "no key"
 
 
 def test_additions_are_capped_per_run_and_in_total():

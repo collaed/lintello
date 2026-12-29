@@ -370,6 +370,7 @@ Once a day (`INTELLO_CUSTODIAN_HOURS`, 0 = off) Lintello lists what each provide
 * a **new free model** is added on probation, at most 4 per provider per run and 12 in total; you can be matched to it only after a canary has passed. Its tier is at most `medium`, because a name proves nothing about quality;
 * a model that is **no longer free** is disabled at once (reason `no_longer_free`), and enabled again if it becomes free;
 * a model that is no longer listed, or whose context window changed, is reported; the canary decides whether it still works;
+* every free model that a provider did not list the day before is reported under `new_listed`, also when it is not added: NVIDIA and Munito list no context size, and all of Kilo's models share one allowance, so a person decides there;
 * a model it added that fails for a week is dropped and not retried for a month.
 
 It also reads the public list [awesome-free-llm-apis](https://github.com/amardeeplakshkar/awesome-free-llm-apis) and reports, under `public_list`, the providers that are new, changed or gone since the last run, which ones Lintello uses, and which of the others need no key (`no_key`, guessed from the wording). This is for a person to follow up: the list never adds a provider and Lintello never calls an address from it.

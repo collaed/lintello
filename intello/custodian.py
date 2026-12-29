@@ -27,6 +27,7 @@ EVERY_S = float(os.environ.get("INTELLO_CUSTODIAN_HOURS", "24")) * 3600     # 0 
 RETRY_S = 3600                   # after a run in which no provider answered
 MAX_NEW_PER_RUN, MAX_AUTO = 4, 12          # per provider
 MIN_CONTEXT = 8000
+REPORT_ONLY = ("kilo",)          # one allowance for all its models: another model adds no calls
 DROP_AFTER_S, FORGET_AFTER_S = 7 * 86400, 30 * 86400
 SUFFIX = {"groq": "@groq", "openrouter": "@or", "cloudflare": "@cf"}
 SKIP = re.compile(r"preview|customtools|computer-use|deep-research|antigravity|experimental|-exp\b|-\d{3}$|lora|uncensored|guard|-fim\b|vibe|toolcall|/(auto|free)$|/(clairic|clef)\b", re.I)
@@ -59,7 +60,7 @@ class Custodian:
         self.steward = None              # a strong model that reviews the measurements (steward.py)
         self.examiner = None             # measures what a model can do (exam.py)
         self.curated = {n for n, m in registry.models.items() if m.kind == "llm"}
-        self.st = {"last_run": 0, "next_run": 0, "added": {}, "disabled": {}, "rejected": {}, "history": [], "public_list": {}}
+        self.st = {"last_run": 0, "next_run": 0, "added": {}, "disabled": {}, "rejected": {}, "history": [], "public_list": {}, "listed": {}}
         if os.path.exists(path):
             with open(path) as f:
                 self.st.update(json.load(f))
@@ -87,13 +88,13 @@ class Custodian:
     # ---- the review --------------------------------------------------------
     def review(self, found: dict, raw: dict, now: float) -> dict:
         rep = {"at": now, "providers": {}, "added": [], "dropped": [], "now_paid": [], "free_again": [],
-               "not_listed": [], "context_changed": []}
+               "not_listed": [], "context_changed": [], "new_listed": {}}
         by_prov = {}
         for r in found["models"]:
             by_prov.setdefault(r["provider"], {})[r["id"]] = r
         accounts = {}
         for a in self.reg.accounts.values():
-            if a.api_key(self.gate.env):
+            if a.api_key(self.gate.env) or a.key_optional:
                 accounts.setdefault(a.provider, []).append(a.name)
         for prov, accts in accounts.items():
             if prov not in self.reg.providers:
@@ -103,6 +104,10 @@ class Custodian:
             if not listed:                         # listing failed or empty: conclude nothing about this provider
                 continue
             known = {m.model_id: m for m in self.reg.models.values() if m.provider == prov}
+            free, before = sorted(mid for mid, r in listed.items() if r["free"]), self.st["listed"].get(prov)
+            if before is not None and (new := [mid for mid in free if mid not in known and mid not in before]):
+                rep["new_listed"][prov] = new          # also what is not added below: for a person to look at
+            self.st["listed"][prov] = free
             for mid, m in known.items():
                 r = listed.get(mid)
                 if r is None:
@@ -120,7 +125,7 @@ class Custodian:
                      and not self.canary.rejected([f"{a}/{short_name(r)}" for a in accts])
                      and now - self.st["rejected"].get(f"{prov}/{mid}", 0) > FORGET_AFTER_S]
             fresh.sort(key=lambda r: (-r["context_window"], r["id"]))
-            for r in fresh[:max(0, min(MAX_NEW_PER_RUN, MAX_AUTO - autos))]:
+            for r in fresh[:0 if prov in REPORT_ONLY else max(0, min(MAX_NEW_PER_RUN, MAX_AUTO - autos))]:
                 name = short_name(r)
                 if name in self.reg.models:
                     continue
@@ -179,7 +184,7 @@ class Custodian:
         self.st.update(last_run=now, next_run=now + (self.every_s if answered else RETRY_S))
         self.st["history"] = ([rep] + self.st["history"])[:30]
         self.save()
-        log.info("custodian: %s", json.dumps({k: rep[k] for k in ("providers", "added", "dropped", "now_paid", "free_again", "public_list")}))
+        log.info("custodian: %s", json.dumps({k: rep[k] for k in ("providers", "added", "dropped", "now_paid", "free_again", "new_listed", "public_list")}))
         return rep
 
     async def run_if_due(self):

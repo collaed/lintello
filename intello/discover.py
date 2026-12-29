@@ -29,6 +29,8 @@ SOURCES = {
     "google": ("GOOGLE_API_KEY", "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", "gquery"),
     "anthropic": ("ANTHROPIC_API_KEY", "https://api.anthropic.com/v1/models?limit=100", "anthropic"),
     "cloudflare": ("CLOUDFLARE_API_KEY", "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/models/search?per_page=100", "bearer"),
+    "munito": ("MUNITO_API_KEY", "https://api.munito.ai/inference/v1/models", "bearer"),
+    "kilo": ("", "https://ai-gateway.kilo.ai/api/v1/models", "none"),
 }
 
 # Providers whose own free allotment applies (still subject to account limits).
@@ -92,6 +94,13 @@ def parse_openrouter(d):
                    reasoning="reasoning" in sp, tools="tools" in sp,
                    json_mode=("response_format" in sp or "structured_outputs" in sp),
                    price_in=pi, price_out=po, free=(pi == 0 and po == 0))
+
+
+def parse_kilo(d):
+    for m in d["data"]:
+        if m["architecture"]["output_modalities"] == ["text"] and _is_chat(m["id"]):
+            yield _rec("kilo", m["id"], name=m.get("name"), context=m.get("context_length"),
+                       inputs=m["architecture"].get("input_modalities", ["text"]), free=bool(m.get("isFree")))
 
 
 def parse_nanogpt(d):
@@ -179,6 +188,8 @@ PARSERS = {
     "mistral": parse_mistral, "cohere": parse_cohere, "google": parse_google,
     "cloudflare": parse_cloudflare, "xai": parse_xai,
     "nvidia": parse_ids_only("nvidia", free=True, note="listing gives no context; verify before enabling"),
+    "munito": parse_ids_only("munito", free=True, note="listing gives no context or price; verify before enabling"),
+    "kilo": parse_kilo,
     "deepseek": parse_ids_only("deepseek"), "openai": parse_ids_only("openai"),
     "anthropic": lambda d: ({"provider": "anthropic", "id": m["id"], "name": m.get("display_name", m["id"]),
                              "context_window": None, "max_output_tokens": None, "features": ["text", "vision"],
@@ -191,7 +202,7 @@ def discover(env=os.environ) -> dict:
     models, status = [], {}
     for provider, (var, url, auth) in SOURCES.items():
         key = env.get(var, "")
-        if not key:
+        if not key and auth != "none":
             status[provider] = "no key"
             continue
         headers = {"Authorization": f"Bearer {key}"} if auth == "bearer" else {}

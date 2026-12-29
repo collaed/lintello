@@ -604,6 +604,18 @@ def test_overview_counts_a_limit_per_minute_as_what_it_allows_in_a_day():
     assert (a["used"], a["limit"], a["rate"]) == (1, 2880, {"amount": 2, "per_s": 60})
 
 
+def test_overview_does_not_add_a_models_part_to_the_allowance_of_its_account():
+    from intello import overview
+    reg = copy.deepcopy(REG)
+    reg["accounts"]["a-lite"]["limits"] = [{"unit": "requests", "amount": 50, "per": "day", "mode": "rolling"}]
+    reg["models"]["tiny"]["limits"] = [{"unit": "requests", "amount": 10, "per": "day", "mode": "rolling"}]
+    e = Env(reg=reg)
+    e.submit()
+    e.run(e.cycle())
+    a = {x["account"]: x for x in overview.build(e.store, e.gate, e.perf, e.worker, T0 + 1)["accounts"]}["a-lite"]["allowance"]
+    assert (a["used"], a["limit"]) == (1, 50)
+
+
 def test_overview_leaves_out_models_that_are_not_free_for_our_key():
     from intello import overview
     reg = copy.deepcopy(REG)

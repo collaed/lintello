@@ -49,6 +49,7 @@ def _allowance(gate, cands, calls: int, now) -> dict | None:
         return {"unit": unit, "used": calls, "limit": top.amount * DAY / top.window_s, "per_s": DAY, "resets_at": None,
                 "rate": {"amount": top.amount, "per_s": top.window_s}}
     same = [(r, s, c) for (r, s), c in seen.items() if r.unit == unit and r.window_s == top.window_s]
+    same = [x for x in same if x[1] is None] or same       # a model's limit is a part of its account's
     states = [gate._state(c, r, s, now) for r, s, c in same]
     return {"unit": unit, "used": sum(s["used"] for s in states), "limit": sum(r.amount for r, _, _ in same), "per_s": top.window_s,
             "resets_at": min((s["next_reset"] for s in states if s.get("next_reset")), default=None), "rate": None}

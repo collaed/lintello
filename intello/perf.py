@@ -51,6 +51,8 @@ class Perf:
             for col, typ in (("chars", "INTEGER"), ("detail", "TEXT"), ("judged", "REAL")):
                 if col not in have:
                     c.execute(f"ALTER TABLE runs ADD COLUMN {col} {typ}")
+            c.execute("CREATE INDEX IF NOT EXISTS runs_scored ON runs(kind, ts, score) WHERE score IS NOT NULL")
+            c.execute("CREATE INDEX IF NOT EXISTS runs_judged ON runs(kind, ts, model, judged) WHERE judged IS NOT NULL")
             c.execute("CREATE TABLE IF NOT EXISTS headroom (model TEXT PRIMARY KEY, tokens INTEGER NOT NULL, ts REAL NOT NULL)")
 
     @contextmanager
@@ -196,6 +198,14 @@ class Perf:
         return {"score": round(sum(sc) / len(sc), 3), "samples": len(sc),
                 "margin": round(statistics.stdev(sc) / len(sc) ** 0.5, 3)}
 
+    def _average(self, c, kind: str, since: float) -> float | None:
+        """The mean client score of a kind over all models, for the models without enough scores of their own."""
+        hit = self._fit.get(("average", kind))
+        if not hit or self.clock() - hit[0] >= 60:
+            hit = self._fit["average", kind] = (self.clock(), c.execute(
+                "SELECT AVG(score) FROM runs WHERE kind=? AND ts>? AND score IS NOT NULL", (kind, since)).fetchone()[0])
+        return hit[1]
+
     def _standing(self, c, model: str, kind: str, since: float) -> float:
         """How the judge's marks place this model among those marked for the kind: 1 = the best. A model with fewer
         than JUDGED_MIN marks counts as average."""
@@ -231,7 +241,7 @@ class Perf:
                 "(SELECT outcome, score FROM runs WHERE model=? AND kind=? AND ts>? AND outcome IN ('ok','truncated','invalid_output','empty') "
                 "ORDER BY ts DESC LIMIT ?)", (model, kind, since, RECENT)).fetchone()
             if n >= min_samples and scored < min_samples:
-                score = c.execute("SELECT AVG(score) FROM runs WHERE kind=? AND ts>?", (kind, since)).fetchone()[0]
+                score = self._average(c, kind, since)
             if n < min_samples:         # too little for this kind; but a model that never gave a usable answer to anything is a 0
                 n, ok = c.execute("SELECT COUNT(*), SUM(outcome IN ('ok','truncated')) FROM runs WHERE model=? AND ts>? AND "
                                   "kind!='canary' AND outcome IN ('ok','truncated','invalid_output','empty')", (model, since)).fetchone()

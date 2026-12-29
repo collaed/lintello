@@ -1146,13 +1146,16 @@ class TaskStore:
                 n += 1
         return n
 
+    def _latency(self, model: str) -> dict | None:
+        return self.gate.once(("latency", model), lambda: self.perf.latency(model))
+
     def _outpaced(self, r, cand, now) -> bool:
         """Step aside when this model is currently much slower than another model that could take the task right now
         (normal tasks: only for a large gain, and only for one about as good; idle tasks never).
         Bounded by SLOW_GRACE_S so a busy fast model cannot starve the task."""
         if r["mode"] == "idle" or not self.perf or now - r["queued_at"] >= SLOW_GRACE_S:
             return False
-        mine = self.perf.latency(cand.model.name)
+        mine = self._latency(cand.model.name)
         normal = r["mode"] == "normal"
         gap = SLOW_GAP_NORMAL_S if normal else SLOW_GAP_S
         if not mine or mine["p50_s"] < gap:
@@ -1160,7 +1163,7 @@ class TaskStore:
         for other in self._cands():
             if other.model.name == cand.model.name or not self.static_ok(r, other):
                 continue
-            lat = self.perf.latency(other.model.name)
+            lat = self._latency(other.model.name)
             if (lat and lat["p50_s"] * SLOW_FACTOR < mine["p50_s"] and mine["p50_s"] - lat["p50_s"] >= gap
                     and (not normal or (self._fitness(other.model.name, r) or 0) > (self._fitness(cand.model.name, r) or 0) - QUALITY_GAP)
                     and self.gate_allows(r, other, now)):
@@ -1175,7 +1178,7 @@ class TaskStore:
         """Model b takes over SLOT_FACTOR times as long as model a, which is about as good for this task."""
         if not self.perf:
             return False
-        la, lb = self.perf.latency(a.model.name), self.perf.latency(b.model.name)
+        la, lb = self._latency(a.model.name), self._latency(b.model.name)
         return bool(la and lb and la["p50_s"] * SLOT_FACTOR < lb["p50_s"]
                     and (self._fitness(a.model.name, r) or 0) > (self._fitness(b.model.name, r) or 0) - QUALITY_GAP)
 

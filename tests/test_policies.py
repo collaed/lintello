@@ -1,5 +1,6 @@
 """Provider/model/data filters (issue #4), groups + affinity + min_quality (issue #5), system/temperature."""
 import asyncio
+import contextlib
 import copy
 import json
 import os
@@ -1439,6 +1440,42 @@ def test_a_busy_model_does_not_make_the_ledger_count_its_whole_history_again_and
     assert e.perf.fitness("big", "summary", tokens=100) == fit and len(opened) == 1      # only the new run itself
     e.perf.record("big", 100, "empty", 1, 0, "d", "summary")
     assert e.perf.fitness("big", "summary", tokens=100) < fit            # a bad answer counts at once
+
+
+def test_the_average_score_of_a_kind_is_worked_out_once_for_all_models_and_without_reading_every_run():
+    """A new kind of task without scores: one pass scanned the whole table 74 times (2.7 s) for the same average."""
+    e = env3()
+    for m in ("small", "big"):
+        for i in range(5):
+            e.perf.record(m, 100, "ok", 1, 50, f"{m}{i}", "summary")
+    e.perf.feedback("small0", 0.6)
+    real, sql = e.perf._db, []
+
+    @contextlib.contextmanager
+    def traced():
+        with real() as c:
+            c.set_trace_callback(sql.append)
+            yield c
+    e.perf._db = traced
+    assert e.perf.fitness("small", "summary") == e.perf.fitness("big", "summary") == 0.6
+    avg = [q for q in sql if "AVG(score) FROM runs" in q]
+    assert len(avg) == 1
+    with real() as c:
+        assert "USING COVERING INDEX runs_scored" in c.execute("EXPLAIN QUERY PLAN " + avg[0]).fetchone()[3]
+
+
+def test_a_pass_looks_up_the_latency_of_a_model_once():
+    e = env3()
+    for i in range(20):
+        e.submit(key=f"n{i}", mode="normal", prompt=f"p{i}")
+        for m in ("small", "big"):
+            e.perf.record(m, 100, "ok", 40 if m == "small" else 1, 50, f"{m}{i}", "summary")
+    asked, real = [], e.perf.latency
+    e.perf.latency = lambda m: asked.append(m) or real(m)
+    with e.gate.one_pass():
+        for c in e.reg.candidates(ENV3):
+            e.store.next_for(c)
+    assert asked and len(asked) == len(set(asked))
 
 
 # ---- a client sizing its own work (issues #1 and #9) -----------------------

@@ -1,8 +1,7 @@
 {
  "_comment": "What we think of the free providers in the public lists that have no account here: the overview page shows 'wanted' first, in this order, and 'tried' last. Names as in the lists. Judged 2026-12-29.",
  "wanted": {
-  "FreeInference": "Its GLM 5.3 Flash reads images, useful for covers. The daily amount is not published.",
-  "Kado": "Up to 1,000 calls a day, but after 200 of them a backup model answers.",
+  "FreeInference": "Its GLM 5.3 Flash reads images, useful for covers. The daily amount is not published. We have applied and wait for its approval.",
   "LLM7.io": "15 to 30 calls a minute and many models. No daily limit is stated.",
   "Heli": "Large models, GLM 5.3 and Nemotron 3 Ultra, for the hardest tasks. Only 100 calls a day.",
   "Requesty": "Large models too, 200 calls a day.",

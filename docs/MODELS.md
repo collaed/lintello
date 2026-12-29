@@ -56,6 +56,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | opentyphoon | opentyphoon | OPENTYPHOON_API_KEY | 20 req/minute rolling, 6 at once (stated 200 a minute; 13 measured) |
 | aethercomputee | aethercomputee | AETHERCOMPUTEE_API_KEY | 4 req/minute rolling (stated 5, all models together), 1600000 tok/day fixed (reset 18:30 UTC); the owner claims the allowance by hand each day |
 | tokenharbor | tokenharbor | TOKENHARBOR_API_KEY | 15 req/hour rolling (stated 1,800, but it pauses the model after a burst), 107 thousandths of a dollar at list price/day fixed (reset 17:30 UTC), a seventh of the measured weekly allowance |
+| kado | kado | KADO_API_KEY | 1000 req/day and 2000000 tok/day fixed (reset 00:00 UTC), 60 req/hour rolling to spread them |
 
 ## Routable models (`config/models.json`)
 
@@ -124,6 +125,7 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | deepseek-v4.1-flash@aether | `deepseek-v4.1-flash` | medium | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
 | mimo-2.6-flash@aether | `mimo-2.6-flash` | lite | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
 | deepseek-v4.1-flash@tokenharbor | `deepseek-v4.1-flash:free` | medium | 1M | 64k | json, reasoning, text, vision | tokenharbor | on probation; about 190 calls a day |
+| kado@kado | `kado` | medium | 128k | 16k | json, text, vision | kado | on probation; a router, the model behind it may change |
 | glm-5.3-flash@aether | `glm-5.3-flash` | medium | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
 
 ## Free-allotment models discovered but not enabled

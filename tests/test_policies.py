@@ -2531,8 +2531,9 @@ def test_a_large_rolling_limit_keeps_a_few_requests_for_interactive_not_a_fifth(
 def test_only_the_free_models_of_providers_that_also_sell_some_are_configured():
     from intello import registry
     reg = registry.load()
-    got = {(m.provider, m.model_id) for m in reg.models.values() if m.provider in ("agnes", "zai", "merkium")}
-    assert got == {("agnes", "agnes-3.0-flash"), ("zai", "glm-4.7-flash"), ("zai", "glm-4.5-flash"), ("merkium", "charon-1.2"), ("merkium", "neptune-1.1")}
+    got = {(m.provider, m.model_id) for m in reg.models.values() if m.provider in ("agnes", "zai", "merkium", "aethercomputee")}
+    assert got == {("agnes", "agnes-3.0-flash"), ("zai", "glm-4.7-flash"), ("zai", "glm-4.5-flash"), ("merkium", "charon-1.2"), ("merkium", "neptune-1.1"),
+                   *(("aethercomputee", m) for m in ("glm-5.4", "glm-5.3-flash", "deepseek-v4.1-flash", "mimo-2.6-flash"))}
 
 
 def test_a_model_is_not_offered_from_the_day_its_provider_replaces_it(monkeypatch):

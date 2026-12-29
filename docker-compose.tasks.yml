@@ -30,6 +30,7 @@ services:
       - MERKIUM_API_KEY
       - DLNEW_API_KEY
       - OPENTYPHOON_API_KEY
+      - AETHERCOMPUTEE_API_KEY
       - STANDARD_EBOOKS_BASIC
       - INTELLO_USER_AGENT=${INTELLO_USER_AGENT:-Lintello/1.0 (self-hosted API queue)}
       - INTELLO_TASK_AUTH=${INTELLO_TASK_AUTH:-trust}

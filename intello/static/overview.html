@@ -158,7 +158,7 @@ document.documentElement.dataset.theme = localStorage.theme || (matchMedia("(pre
 const $ = s => document.querySelector(s), root = document.documentElement;
 const num = n => Math.round(n).toLocaleString("en-GB"), pct = x => Math.floor(x * 100) + "%";
 const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
-const NAMES = {"google-1": "Google, first key", "google-2": "Google, second key", nvidia: "NVIDIA", openrouter: "OpenRouter", zai: "Z.ai", dlnew: "dl.new", opentyphoon: "OpenTyphoon",
+const NAMES = {"google-1": "Google, first key", "google-2": "Google, second key", nvidia: "NVIDIA", openrouter: "OpenRouter", zai: "Z.ai", dlnew: "dl.new", opentyphoon: "OpenTyphoon", aethercomputee: "AetherComputee",
   "up:loc-sru": "Library of Congress search", "up:loc-id": "Library of Congress names", "up:itunes": "iTunes", "up:viaf": "VIAF", "up:librivox": "LibriVox", "up:bookbrainz": "BookBrainz"};
 const nice = a => NAMES[a] || a.replace(/^up:/, "").replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 let data = null, sort = ["calls", -1];

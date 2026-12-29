@@ -54,6 +54,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | merkium | merkium | MERKIUM_API_KEY | one request every 2 s; Charon and Neptune are free, Ceres is not |
 | dlnew | dlnew | DLNEW_API_KEY | 90000 tok/day fixed (reset 00:00 UTC), a seventh of the weekly allowance |
 | opentyphoon | opentyphoon | OPENTYPHOON_API_KEY | 20 req/minute rolling, 6 at once (stated 200 a minute; 13 measured) |
+| aethercomputee | aethercomputee | AETHERCOMPUTEE_API_KEY | 4 req/minute rolling (stated 5, all models together), 1600000 tok/day fixed (reset 18:30 UTC); the owner claims the allowance by hand each day |
 
 ## Routable models (`config/models.json`)
 
@@ -118,6 +119,10 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | neptune-1.1@merkium | `neptune-1.1` | lite | 1M | 16k | json, text | merkium | on probation |
 | deepseek-v4.1-flash-1214@dlnew | `deepseek/deepseek-v4.1-flash-1214` | medium | 1M | 64k | json, reasoning, text, vision | dlnew | on probation; about 25 calls a day |
 | typhoon-v2.5-30b@opentyphoon | `typhoon-v2.5-30b-a3b-instruct` | lite | 128k | 16k | json, text | opentyphoon | on probation; slow, 20 to 95 s |
+| glm-5.4@aether | `glm-5.4` | large | 200k | 128k | json, reasoning, text | aethercomputee | 200000 tok/day; on probation, often saturated |
+| deepseek-v4.1-flash@aether | `deepseek-v4.1-flash` | medium | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
+| mimo-2.6-flash@aether | `mimo-2.6-flash` | lite | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
+| glm-5.3-flash@aether | `glm-5.3-flash` | medium | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
 
 ## Free-allotment models discovered but not enabled
 

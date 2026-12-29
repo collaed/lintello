@@ -119,6 +119,16 @@
     "trains_on_inputs": true,
     "retention": "terms: inputs may be used to improve their models"
    }
+  },
+  "aethercomputee": {
+   "base_url": "https://api.aethercomputee.com/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "its console keeps prompts and answers for 30 days"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   }
  },
  "accounts": {
@@ -401,6 +411,32 @@
     }
    ],
    "limits_source": "their documentation: 5 a second, 200 a minute, no daily limit. Measured 2026-12-29: 13 answers a minute with 10 calls at once, 20 to 95 s each, and HTTP 429 now and then far below the stated rate"
+  },
+  "aethercomputee": {
+   "provider": "aethercomputee",
+   "key_env": [
+    "AETHERCOMPUTEE_API_KEY"
+   ],
+   "max_concurrency": 3,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 4,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1600000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "18:30",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "their site, 2026-12-29: 5 a minute for all models together (confirmed by a refusal; here 4), 5M tokens a day claimed by hand in the console after midnight in India, 50M a month: here a thirtieth of that a day. Often saturated"
   }
  },
  "models": {
@@ -2021,6 +2057,97 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
    "json_mode": true
+  },
+  "glm-5.4@aether": {
+   "provider": "aethercomputee",
+   "model": "glm-5.4",
+   "tier": "large",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "tokens",
+     "amount": 200000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "18:30",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "their console, 2026-12-29: 200K a day of the heavy models after the Telegram check (2.5M after a $1 payment)",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash@aether": {
+   "provider": "aethercomputee",
+   "model": "deepseek-v4.1-flash",
+   "tier": "medium",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mimo-2.6-flash@aether": {
+   "provider": "aethercomputee",
+   "model": "mimo-2.6-flash",
+   "tier": "lite",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "glm-5.3-flash@aether": {
+   "provider": "aethercomputee",
+   "model": "glm-5.3-flash",
+   "tier": "medium",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
   }
  },
  "upstreams": {

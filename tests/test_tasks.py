@@ -563,6 +563,57 @@ def test_worker_records_runs_with_input_size():
 
 
 # ---- HTTP layer --------------------------------------------------------
+def test_overview_shows_use_state_and_projects_without_any_content():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    e = Env()
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    e.submit(prompt="a very private question")
+    e.run(e.cycle())
+    e.submit(needs=["vision"], not_before="2030-01-01T00:00:00Z")
+    e.gate.hold(next(x for x in e.reg.candidates(ENV) if x.model.name == "big"), T0 + 7200, "auth", scope="account")
+    d = c.get("/api/v1/overview").json()
+    a = {x["account"]: x for x in d["accounts"]}
+    assert a["a-lite"]["calls"] == 1 and a["a-lite"]["hours"][-1] == 1 and a["a-lite"]["ready"] == 1
+    assert a["a-lite"]["allowance"] == {"unit": "requests", "used": 1, "limit": 100, "per_s": 86400, "resets_at": None, "rate": None}
+    assert a["a-big"]["key_refused"] and a["a-big"]["ready"] == 0
+    assert [(x["client"], x["done"], x["queued"]) for x in d["clients"]] == [("tester", 1, 1)]
+    m = {x["model"]: x for x in d["models"]}
+    assert (m["tiny"]["calls"], m["tiny"]["answered"], m["tiny"]["on"][0]["state"]) == (1, 1, "ready")
+    assert m["big"]["on"] == [{"account": "a-big", "state": "held", "reason": "auth", "until": T0 + 7200}]
+    text = json.dumps(d)
+    assert "private" not in text and "An answer" not in text and e.store.client_secret("cl_tester") not in text
+    e.t[0] += 10
+    assert c.get("/api/v1/overview").json()["at"] == T0           # one reading for every page that is open
+    c.delete("/api/v1/admin/holds/a-big")
+    assert not {x["account"]: x for x in c.get("/api/v1/overview").json()["accounts"]}["a-big"]["key_refused"]
+
+
+def test_overview_counts_a_limit_per_minute_as_what_it_allows_in_a_day():
+    from intello import overview
+    reg = copy.deepcopy(REG)
+    reg["accounts"]["a-lite"]["limits"] = [{"unit": "requests", "amount": 2, "per": "minute", "mode": "rolling"}]
+    reg["models"]["tiny"]["limits"] = []
+    e = Env(reg=reg)
+    e.submit()
+    e.run(e.cycle())
+    a = {x["account"]: x for x in overview.build(e.store, e.gate, e.perf, e.worker, T0 + 1)["accounts"]}["a-lite"]["allowance"]
+    assert (a["used"], a["limit"], a["rate"]) == (1, 2880, {"amount": 2, "per_s": 60})
+
+
+def test_overview_leaves_out_models_that_are_not_free_for_our_key():
+    from intello import overview
+    reg = copy.deepcopy(REG)
+    reg["models"]["big"]["accounts"] = ["a-lite"]
+    e = Env(reg=reg)
+    e.gate.hold(next(x for x in e.reg.candidates(ENV) if x.model.name == "big"), T0 + 7200, "no_quota")
+    a = {x["account"]: x for x in overview.build(e.store, e.gate, e.perf, e.worker, T0)["accounts"]}["a-lite"]
+    assert (a["models"], a["ready"], a["allowance"]["limit"], a["key_refused"]) == (1, 1, 100, False)
+
+
 def test_http_roundtrip():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

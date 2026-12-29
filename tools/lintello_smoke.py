@@ -54,6 +54,7 @@ def main():
     st, d = call("GET", "/ping");               check("ping", st == 200 and d["ok"], f"{d.get('models')} models, auth={d.get('auth_mode')}")
     st, d = call("GET", "/models?available=true"); check("models with a key", st == 200 and d["count"] > 0, f"{d.get('count')}")
     st, d = call("GET", "/quota");              check("quota", st == 200 and d["models"], f"{len(d['models'])} candidates")
+    st, d = call("GET", "/overview");           check("overview", st == 200 and d["accounts"], f"{len(d.get('accounts', []))} accounts")
     base_task = {"kind": "smoke", "key": f"smoke-{int(time.time())}", "mode": "normal",
                  "prompt": "Reply with exactly the word: pong", "output": {"format": "text", "max_tokens": 16}}
     st, d = call("POST", "/tasks/validate", base_task)

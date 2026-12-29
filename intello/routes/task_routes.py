@@ -16,6 +16,7 @@ from intello.tasks import TaskError, TaskStore, iso
 
 router = APIRouter(prefix="/api/v1")
 state: dict = {}
+OVERVIEW_S = 30.0
 AUTH_MODE = lambda: os.environ.get("INTELLO_TASK_AUTH", "trust")
 
 
@@ -206,6 +207,16 @@ async def ack(task_id: str, request: Request):
     return {"acked": 1}
 
 
+@router.get("/overview")
+async def overview():
+    """What the page at / shows: calls, allowances and state per provider, project and model. Read at most every 30 s."""
+    from intello import overview as ov
+    now, last = state["gate"].clock(), state.get("overview")
+    if not last or not 0 <= now - last["at"] < OVERVIEW_S:
+        last = state["overview"] = ov.build(state["store"], state["gate"], state["perf"], state["worker"], now)
+    return last
+
+
 @router.get("/quota")
 async def quota():
     return {"models": state["gate"].snapshot()}
@@ -392,6 +403,7 @@ async def release_hold(account: str, model: str = None):
     """Lift the holds of an account, or of one model on it, e.g. after topping up credit or replacing a key."""
     if account not in state["registry"].accounts:
         raise TaskError(404, "not_found", "no such account")
+    state.pop("overview", None)
     return {"account": account, "model": model, "released": state["gate"].release(account, model)}
 
 
@@ -406,7 +418,7 @@ async def rotate(client_id: str, what: str):
 
 
 def install(app, store, gate, worker, registry, perf, start_worker=True):
-    state.update(store=store, gate=gate, worker=worker, registry=registry, perf=perf)
+    state.update(store=store, gate=gate, worker=worker, registry=registry, perf=perf, overview=None)
 
     @app.exception_handler(TaskError)
     async def _task_error(_, exc: TaskError):

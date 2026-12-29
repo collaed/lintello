@@ -10,7 +10,7 @@ import os
 import signal
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 _data = os.environ.get("INTELLO_DATA_DIR")
 if _data:
@@ -44,3 +44,8 @@ async def _pause_on_usr1():
 async def health():
     problem = _worker.problem()         # 503: Docker shows the container as unhealthy
     return JSONResponse({"ok": not problem, "problem": problem, "models": len(_reg.models)}, 503 if problem else 200)
+
+
+@app.get("/", include_in_schema=False)
+async def page():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "overview.html"), headers={"Cache-Control": "no-cache"})

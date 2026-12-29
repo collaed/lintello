@@ -12,10 +12,11 @@ Interactive OpenAPI docs are served by the service itself: `/docs` and `/openapi
 | LAN address | `http://192.168.3.27:8100` (host `fides`, bound to the LAN address only) |
 | From other containers | `http://intello:8000` (container `intello` is on the `brainycat_default` network) |
 | API root | `/api/v1` |
+| Overview page | `http://192.168.3.27:8100/` in a browser: calls per provider and hour, free allowance used, projects, models, and what needs a person |
 | Trust | LAN-trusting: no key needed. Send `X-Intello-Client: <your-project>`; it is registered on first use. Never expose the port beyond the LAN. |
 | Optional keys | `INTELLO_TASK_AUTH=key` on the service requires `Authorization: Bearer ik_…` (create with `POST /api/v1/admin/clients`). A key that is sent is always checked. |
 
-The deployed service is the **lean task queue** (`Dockerfile.tasks`): it serves `/api/v1`, `/health`, `/docs`. The older Intello endpoints (`/v1/chat/completions`, OCR, speech, literary tools) are part of the full application and are **not** in this deployment.
+The deployed service is the **lean task queue** (`Dockerfile.tasks`): it serves the overview page at `/`, `/api/v1`, `/health`, `/docs`. The older Intello endpoints (`/v1/chat/completions`, OCR, speech, literary tools) are part of the full application and are **not** in this deployment.
 
 ## 2. Five-minute start
 
@@ -82,6 +83,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/judged[?kind=&model=&limit=]` | the judge's marks of your own answers with its reasons (section 8) |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling; per kind: quality, p50/p95 latency, answer size |
+| `GET /overview` | the figures behind the overview page, for all clients together, read at most every 30 s: `accounts` (calls per hour, `allowance`, how many models are ready), `models`, `clients`, `failures`, `unused` free providers. No prompt, answer or key. A limit per minute or hour is shown as what it allows in a day |
 | `GET /quota` | per model and rule: limit, used, remaining, `source` (`header`/`counted`), next refill/reset |
 | `GET /me` | your client id, limits, and the secret used to sign your callbacks |
 | `PUT /me/limits` | your own ceiling for background work: `{"idle_per_day": 2000}` (`null` = none) |

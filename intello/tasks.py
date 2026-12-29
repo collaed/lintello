@@ -123,6 +123,7 @@ class TaskStore:
             CREATE UNIQUE INDEX IF NOT EXISTS tasks_idem ON tasks(client_id, kind, key) WHERE key IS NOT NULL;
             CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, priority);
             CREATE INDEX IF NOT EXISTS tasks_started ON tasks(started_at);
+            CREATE INDEX IF NOT EXISTS tasks_finished ON tasks(finished_at, client_id, status);
             CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, task_id TEXT NOT NULL,
                 type TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL);

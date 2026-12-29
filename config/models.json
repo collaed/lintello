@@ -446,7 +446,11 @@
      }
     }
    ],
-   "limits_source": "their site, 2026-12-29: 5 a minute for all models together (confirmed by a refusal; here 4), 5M tokens a day claimed by hand in the console after midnight in India, 50M a month: here a thirtieth of that a day. Often saturated"
+   "limits_source": "their site, 2026-12-29: 5 a minute for all models together (confirmed by a refusal; here 4), 5M tokens a day claimed by hand in the console after midnight in India, 50M a month: here a thirtieth of that a day. Often saturated",
+   "claim": {
+    "url": "https://www.aethercomputee.com/?view=console",
+    "what": "5M free tokens"
+   }
   }
  },
  "models": {

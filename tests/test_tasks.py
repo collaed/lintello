@@ -617,6 +617,33 @@ def test_overview_puts_the_free_providers_we_want_first_and_those_we_tried_last(
         ("Alpha", "tried", "Closed.")]
 
 
+def test_overview_asks_for_the_daily_claim_until_a_person_says_it_is_done():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from intello.routes import task_routes
+    reg = copy.deepcopy(REG)
+    reg["accounts"]["a-lite"].update(claim={"url": "https://x.example", "what": "5M tokens"}, limits=[
+        {"unit": "tokens", "amount": 1000000, "per": "day", "mode": "fixed", "reset": {"at": "18:30", "tz": "UTC"}}])
+    e = Env(reg=reg)
+    app = FastAPI()
+    task_routes.install(app, e.store, e.gate, e.worker, e.reg, e.perf, start_worker=False)
+    c = TestClient(app)
+    claims = lambda: {x["account"]: x["claim"] for x in c.get("/api/v1/overview").json()["accounts"]}
+    due = claims()["a-lite"]
+    assert (due["url"], due["what"], due["due"], claims()["a-big"]) == ("https://x.example", "5M tokens", True, None)
+    e.gate.hold(next(x for x in e.reg.candidates(ENV) if x.model.name == "tiny"), T0 + 7200, "429")
+    assert c.post("/api/v1/admin/claims/a-lite").status_code == 200
+    d = {x["account"]: x for x in c.get("/api/v1/overview").json()["accounts"]}["a-lite"]
+    assert not d["claim"]["due"] and d["ready"] == 1            # what was refused for want of the claim is asked again
+    e.t[0] = due["since"] + 86400 - 1
+    c.post("/api/v1/admin/claims/a-lite")
+    assert not claims()["a-lite"]["due"]
+    e.t[0] += 2                                                 # the provider's midnight
+    c.delete("/api/v1/admin/holds/a-big")                       # a fresh reading
+    assert claims()["a-lite"]["due"]
+    assert c.post("/api/v1/admin/claims/a-big").status_code == 404
+
+
 def test_overview_does_not_add_a_models_part_to_the_allowance_of_its_account():
     from intello import overview
     reg = copy.deepcopy(REG)

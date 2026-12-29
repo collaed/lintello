@@ -52,6 +52,8 @@ class Account:
     key_optional: bool = False
     # model id -> (credits per million input tokens, per million output tokens)
     credit_prices: dict = field(default_factory=dict, compare=False)
+    # {"url", "what"}: a person must claim the allowance there after each daily reset
+    claim: dict | None = field(default=None, compare=False)
 
     @property
     def idle_slots(self) -> int:
@@ -287,7 +289,8 @@ def load(path: str = None) -> Registry:
         raw = json.load(f)
     accounts = {
         n: Account(n, a["provider"], tuple(a["key_env"]), tuple(Rule.parse(r) for r in a.get("limits", [])),
-                   a.get("max_concurrency", 1), credit_prices=a.get("credits_per_m_tokens", {}), key_optional=a.get("key_optional", False))
+                   a.get("max_concurrency", 1), credit_prices=a.get("credits_per_m_tokens", {}), key_optional=a.get("key_optional", False),
+                   claim=a.get("claim"))
         for n, a in raw["accounts"].items()
     }
     models = {}

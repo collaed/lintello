@@ -407,6 +407,17 @@ async def release_hold(account: str, model: str = None):
     return {"account": account, "model": model, "released": state["gate"].release(account, model)}
 
 
+@router.post("/admin/claims/{account}")
+async def claimed(account: str):
+    """A person has claimed the day's allowance on the provider's site: the overview page stops asking until the next reset."""
+    a = state["registry"].accounts.get(account)
+    if not (a and a.claim):
+        raise TaskError(404, "not_found", "no such account, or its allowance needs no claim")
+    state["gate"].claimed(account)
+    state.pop("overview", None)
+    return {"account": account, "claimed": True}
+
+
 @router.post("/admin/clients/{client_id}/rotate-{what}")
 async def rotate(client_id: str, what: str):
     if what not in ("key", "secret"):

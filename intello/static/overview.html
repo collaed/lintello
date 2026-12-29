@@ -89,6 +89,11 @@ td .state { font-size: 1rem; }
 .filters input[type=checkbox] { accent-color: var(--bar); width: 1.05rem; height: 1.05rem; vertical-align: -.15rem; }
 details { margin-top: 1rem; } summary { cursor: pointer; color: var(--link); }
 #tip { position: fixed; z-index: 2; pointer-events: none; background: var(--ink); color: var(--sheet); padding: .3rem .6rem; border-radius: 4px; font-size: .9rem; white-space: nowrap; }
+#claim { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: center; padding: .8rem 1.5rem; background: #fbb315; color: #14272e; font-size: 1.1rem; font-weight: 600; animation: flash 1.4s steps(1) infinite; }
+#claim:hover, #claim:focus-within { animation: none; }
+#claim a, #claim button { font-weight: 400; color: #14272e; border: 1px solid #14272e; border-radius: 4px; padding: .2rem .7rem; text-decoration: none; background: #fafcfc; }
+@keyframes flash { 50% { background: #ffe9b0; } }
+@media (prefers-reduced-motion: reduce) { #claim { animation: none; } }
 #fault { background: var(--bad); color: #fff; padding: .5rem 1.5rem; }
 [hidden] { display: none !important; }
 
@@ -109,6 +114,7 @@ document.documentElement.dataset.theme = localStorage.theme || (matchMedia("(pre
 </head>
 <body>
 <div id="fault" role="alert" hidden></div>
+<div id="claim" role="alert" hidden></div>
 <div class="wrap">
   <nav>
     <strong>Lintello</strong>
@@ -199,6 +205,20 @@ function modelState(m) {
   const why = {no_quota: "Not free for our key", model_gone: "Gone at the provider", no_access: "No access with our key", auth: "Key refused"}[m.reason];
   if (why) return [m.reason === "auth" ? "bad" : "rest", why];
   return ["rest", `${m.reason === "429" ? "Limit reached" : "No answer"}, next try ${until}`];
+}
+
+function claim(d) {
+  const a = d.accounts.find(a => a.claim && a.claim.due), box = $("#claim");
+  box.hidden = !a;
+  if (!a || box.dataset.for === a.account + a.claim.since) return;      // the same request: keep the focus and the rhythm
+  box.dataset.for = a.account + a.claim.since;
+  const b = h("button", {type: "button"}, "I have claimed them");
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await fetch(`/api/v1/admin/claims/${encodeURIComponent(a.account)}`, {method: "POST"}); } finally { b.disabled = false; load(); }
+  };
+  box.replaceChildren(h("span", {}, `Claim today's ${a.claim.what} at ${nice(a.account)}, new since ${at(a.claim.since)}.`),
+    h("a", {href: a.claim.url, target: "_blank", rel: "noopener noreferrer"}, "Open its console"), b);
 }
 
 function look(d) {
@@ -315,7 +335,7 @@ function draw(d) {
   const sum = (xs, k) => xs.reduce((s, x) => s + x[k], 0), llm = d.accounts.filter(a => !a.service), waiting = sum(d.clients, "queued");
   $("#head").textContent = `${plural(sum(d.accounts, "calls"), "call")} in the last 24 hours`;
   $("#lead").textContent = `${llm.filter(a => a.ready).length} of ${llm.length} model providers can take work now. ${waiting ? plural(waiting, "task") + (waiting === 1 ? " is" : " are") + " waiting" : "No task is waiting"} and ${num(sum(d.clients, "running"))} running. Updated ${at(d.at)}.`;
-  look(d); providers(d); projects(d); models(d); more(d);
+  claim(d); look(d); providers(d); projects(d); models(d); more(d);
 }
 
 async function load() {

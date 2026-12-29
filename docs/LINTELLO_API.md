@@ -83,7 +83,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/judged[?kind=&model=&limit=]` | the judge's marks of your own answers with its reasons (section 8) |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling; per kind: quality, p50/p95 latency, answer size |
-| `GET /overview` | the figures behind the overview page, for all clients together, read at most every 30 s: `accounts` (calls per hour, `allowance`, how many models are ready), `models`, `clients`, `failures`, `unused` free providers (those worth a key first, those tried last, from `config/leads.json`). No prompt, answer or key. A limit per minute or hour is shown as what it allows in a day |
+| `GET /overview` | the figures behind the overview page, for all clients together, read at most every 30 s: `accounts` (calls per hour, `allowance`, how many models are ready), `models`, `clients`, `failures`, `unused` free providers (those worth a key first, those tried last, from `config/leads.json`). An account whose allowance a person must claim each day has `claim` with `due`. No prompt, answer or key. A limit per minute or hour is shown as what it allows in a day |
 | `GET /quota` | per model and rule: limit, used, remaining, `source` (`header`/`counted`), next refill/reset |
 | `GET /me` | your client id, limits, and the secret used to sign your callbacks |
 | `PUT /me/limits` | your own ceiling for background work: `{"idle_per_day": 2000}` (`null` = none) |
@@ -363,7 +363,7 @@ Cached for 45 s (`computed_at`, `age_s`, `cache_ttl_s`): polling faster only ret
 
 Once a day per model and account (weekly on an account with a monthly budget; `INTELLO_CANARY_HOURS`, 0 = off), on idle budget, Lintello asks a small synthetic question with one right answer. It never contains client text. A model that gives two wrong or no answers (within 120 s) in a row, or that the provider reports as retired (`model_gone`) or without any free quota (`no_quota`), is **blocked from matching until a canary passes**; `explain` and `validate` then show the reason `canary_failed`, and when a task names only such models the `summary` (and `waiting` in the task's view) says so; the task stays queued in case one recovers. A model with `"probation": true` in the registry is not matched before its first pass (reason `probation`). The last result is in `GET /models` under `accounts[].canary`, and the runs are in the ledger as `kind: "canary"`. A 429 or a rejected key says nothing about the model and is not counted. It checks that a model answers, follows an instruction and returns valid JSON; it does not test vision or long inputs.
 
-Operator: `DELETE /api/v1/admin/holds/{account}?model=...` lifts a hold early, together with the pause that began with the same refusal, for example after topping up credit (an account without credit is otherwise parked for 24 h).
+Operator: `DELETE /api/v1/admin/holds/{account}?model=...` lifts a hold early, together with the pause that began with the same refusal, for example after topping up credit (an account without credit is otherwise parked for 24 h). `POST /api/v1/admin/claims/{account}` says that a person has claimed the day's allowance on the provider's site (AetherComputee, after 18:30 UTC): the banner on the overview page goes away until the next reset, and holds are lifted.
 
 ### 9c. The custodian: the model list is reviewed every day
 

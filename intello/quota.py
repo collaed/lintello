@@ -176,6 +176,7 @@ class Gate:
                 per_day REAL NOT NULL, ts REAL NOT NULL, PRIMARY KEY (account, model))""")
             self._stated = {(r["account"], r["model"]): (r["per_day"], r["ts"]) for r in c.execute("SELECT * FROM stated_limits")}
             c.execute("CREATE TABLE IF NOT EXISTS probes (account TEXT PRIMARY KEY, ts REAL NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS claims (account TEXT PRIMARY KEY, ts REAL NOT NULL)")
             c.execute("""CREATE TABLE IF NOT EXISTS obs (
                 account TEXT NOT NULL, model TEXT NOT NULL, remaining_requests REAL, remaining_tokens REAL,
                 reset_requests_at REAL, reset_tokens_at REAL, observed_at REAL NOT NULL,
@@ -245,6 +246,12 @@ class Gate:
                       (f"{account}/{model}", model, len(account) + 1, account + "/"))
             return c.execute("DELETE FROM holds WHERE account=? AND (? IS NULL OR model IN (?, ?))",
                              (account, model, model, m.quota_of if m else None)).rowcount
+
+    def claimed(self, account: str):
+        """A person has claimed the account's allowance of the day at the provider."""
+        with self._db() as c:
+            c.execute("INSERT OR REPLACE INTO claims VALUES (?, ?)", (account, self.clock()))
+        self.release(account)
 
     @_once_per_pass
     def held_until(self, cand, now=None) -> float | None:

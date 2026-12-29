@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlite3 import connect
 
 from . import freelist
+from .quota import fixed_bounds
 
 DAY = 86400.0
 NOT_OURS = ("no_quota", "model_gone", "no_access")      # models the provider lists but does not give to our key
@@ -59,6 +60,14 @@ def _allowance(gate, cands, calls: int, now) -> dict | None:
 LEADS = json.loads((Path(__file__).parent.parent / "config" / "leads.json").read_text())
 
 
+def _claim(account, claims: dict, now) -> dict | None:
+    """What a person must claim on the provider's site each day, and whether that is still to be done since the last reset."""
+    if not account.claim:
+        return None
+    since = fixed_bounds(next(r for r in account.rules if r.mode == "fixed"), now)[0]
+    return {**account.claim, "since": since, "due": claims.get(account.name, 0) < since}
+
+
 def _unused(custodian, providers) -> list:
     """Free providers from the public lists that have no account here, one row per name: what we want first, what we tried last."""
     st, out = custodian.st, {}
@@ -88,6 +97,7 @@ def build(store, gate, perf, worker, now: float) -> dict:
     runs = {m: (n, ok, lat, score) for m, n, ok, lat, score in _read(perf.db_path, """SELECT model, COUNT(*),
             SUM(outcome IN ('ok', 'truncated')), AVG(CASE WHEN outcome IN ('ok', 'truncated') THEN latency_s END), AVG(score)
             FROM runs WHERE ts > ? GROUP BY 1""", since)}
+    claims = dict(_read(gate.db_path, "SELECT account, ts FROM claims"))
     custodian, reg = worker.custodian, gate.reg
     accounts, models = [], {}       # the ledger of runs knows the model and not the account: one row per model
     with gate.one_pass():
@@ -102,7 +112,8 @@ def build(store, gate, perf, worker, now: float) -> dict:
                              "key_refused": bool(ours) and all(s["reason"] == "auth" for _, s in ours),
                              "next_try": None if ready else min((s["until"] for _, s in ours if s["until"]), default=None),
                              "calls": calls, "tokens": tokens.get(name, 0), "hours": hours.get(name, [0] * 24),
-                             "allowance": _allowance(gate, [c for c, _ in ours], calls, now)})
+                             "allowance": _allowance(gate, [c for c, _ in ours], calls, now),
+                             "claim": _claim(cands[0].account, claims, now)})
             if not name.startswith("up:"):
                 for c, s in zip(cands, states):
                     n, ok, lat, score = runs.get(c.model.name, (0, 0, None, None))

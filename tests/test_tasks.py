@@ -604,6 +604,19 @@ def test_overview_counts_a_limit_per_minute_as_what_it_allows_in_a_day():
     assert (a["used"], a["limit"], a["rate"]) == (1, 2880, {"amount": 2, "per_s": 60})
 
 
+def test_overview_puts_the_free_providers_we_want_first_and_those_we_tried_last(monkeypatch):
+    from types import SimpleNamespace
+    from intello import overview
+    monkeypatch.setattr(overview, "LEADS", {"wanted": {"Zeta": "Many calls.", "Beta": "Large models."}, "tried": {"Alpha": "Closed."}})
+    row = {"url": "https://x.example", "api": None, "limits": "", "models": "", "no_key": False}
+    lists = {"public_list": {n: row for n in ("Alpha", "Beta", "Gamma", "New one", "zeta")}, "tested_list": {}}
+    st = {**lists, "history": [{"public_list": {"new": ["New one"]}}]}
+    got = overview._unused(SimpleNamespace(st=st), {})
+    assert [(x["name"], x["verdict"], x["why"]) for x in got] == [
+        ("zeta", "wanted", "Many calls."), ("Beta", "wanted", "Large models."), ("New one", None, None), ("Gamma", None, None),
+        ("Alpha", "tried", "Closed.")]
+
+
 def test_overview_does_not_add_a_models_part_to_the_allowance_of_its_account():
     from intello import overview
     reg = copy.deepcopy(REG)

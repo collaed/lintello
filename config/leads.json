@@ -1,0 +1,32 @@
+{
+ "_comment": "What we think of the free providers in the public lists that have no account here: the overview page shows 'wanted' first, in this order, and 'tried' last. Names as in the lists. Judged 2026-12-29.",
+ "wanted": {
+  "Token Harbor": "1,800 calls an hour with two good models. The weekly amount is not published.",
+  "FreeInference": "Its GLM 5.3 Flash reads images, useful for covers. The daily amount is not published.",
+  "Kado": "Up to 1,000 calls a day, but after 200 of them a backup model answers.",
+  "LLM7.io": "15 to 30 calls a minute and many models. No daily limit is stated.",
+  "Heli": "Large models, GLM 5.3 and Nemotron 3 Ultra, for the hardest tasks. Only 100 calls a day.",
+  "Requesty": "Large models too, 200 calls a day.",
+  "Malibu": "1 million tokens a day, but not every account qualifies.",
+  "MegaNova AI": "550 calls a day over several models.",
+  "Vaaya": "GPT-OSS 120B, for 200,000 tokens a day."
+ },
+ "tried": {
+  "BlockRun": "Needs no key, but its free capacity was used up at each of our tries.",
+  "GrexLabs": "Needs no key, but did not answer.",
+  "AI Horde": "We have a key. 23 to 71 seconds a call, and weak answers.",
+  "Runcrate": "We have a key. The free tier is switched off, it asks for $20.",
+  "SambaNova Cloud": "We have a key. It refuses calls without a payment method.",
+  "Hugging Face Serverless": "We have a key. It wants a card, for $0.10 a month.",
+  "Pollinations AI": "We have a key, but calls use paid credit.",
+  "Zhipu AI": "The same free models as our Z.ai account.",
+  "Z AI (Zhipu AI)": "The same free models as our Z.ai account.",
+  "OVHcloud AI Endpoints": "2 calls a minute, 1,000 characters each.",
+  "Fruit AI Relay": "One small allowance shared by all its users.",
+  "ModelScope": "Wants a phone number and an identity check.",
+  "AMD Radeon Cloud": "One credit a day.",
+  "OpenCode Zen": "Its free models only work inside its own app.",
+  "GitHub Models": "Closed.",
+  "Glhf.chat": "The site was down."
+ }
+}

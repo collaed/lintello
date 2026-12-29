@@ -83,7 +83,7 @@ All paths are under `/api/v1`. Send `X-Intello-Client` on every call.
 | `GET /models` | every model/API with declared and learned capabilities, key availability and live quota |
 | `GET /models/judged[?kind=&model=&limit=]` | the judge's marks of your own answers with its reasons (section 8) |
 | `GET /models/performance[?model=]` | success and latency by input-size band, learned ceiling; per kind: quality, p50/p95 latency, answer size |
-| `GET /overview` | the figures behind the overview page, for all clients together, read at most every 30 s: `accounts` (calls per hour, `allowance`, how many models are ready), `models`, `clients`, `failures`, `unused` free providers. No prompt, answer or key. A limit per minute or hour is shown as what it allows in a day |
+| `GET /overview` | the figures behind the overview page, for all clients together, read at most every 30 s: `accounts` (calls per hour, `allowance`, how many models are ready), `models`, `clients`, `failures`, `unused` free providers (those worth a key first, those tried last, from `config/leads.json`). No prompt, answer or key. A limit per minute or hour is shown as what it allows in a day |
 | `GET /quota` | per model and rule: limit, used, remaining, `source` (`header`/`counted`), next refill/reset |
 | `GET /me` | your client id, limits, and the secret used to sign your callbacks |
 | `PUT /me/limits` | your own ceiling for background work: `{"idle_per_day": 2000}` (`null` = none) |

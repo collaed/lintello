@@ -5,6 +5,7 @@ Holds no prompt, answer, key or secret.
 """
 import json
 from contextlib import closing
+from pathlib import Path
 from sqlite3 import connect
 
 from . import freelist
@@ -55,8 +56,11 @@ def _allowance(gate, cands, calls: int, now) -> dict | None:
             "resets_at": min((s["next_reset"] for s in states if s.get("next_reset")), default=None), "rate": None}
 
 
+LEADS = json.loads((Path(__file__).parent.parent / "config" / "leads.json").read_text())
+
+
 def _unused(custodian, providers) -> list:
-    """Free providers from the public lists that have no account here, one row per name."""
+    """Free providers from the public lists that have no account here, one row per name: what we want first, what we tried last."""
     st, out = custodian.st, {}
     new = {n for r in st["history"][:1] for k in ("public_list", "tested_list") for n in (r.get(k) or {}).get("new", [])}
     for source in ("public_list", "tested_list"):
@@ -67,7 +71,11 @@ def _unused(custodian, providers) -> list:
                                                 "new": name in new})
             row.update(limits=row["limits"] or x["limits"], models=row["models"] or x["models"],
                        answered=x.get("answered") or row["answered"], no_key=row["no_key"] or x["no_key"])
-    return sorted(out.values(), key=lambda r: (not r["new"], r["name"].lower()))
+    judged = {n.lower(): (i, verdict, why) for verdict in ("wanted", "tried") for i, (n, why) in enumerate(LEADS[verdict].items())}
+    for key, row in out.items():
+        _, row["verdict"], row["why"] = judged.get(key, (0, None, None))
+    group = {"wanted": 0, None: 1, "tried": 2}
+    return [out[k] for k in sorted(out, key=lambda k: (group[out[k]["verdict"]], judged.get(k, (0,))[0], not out[k]["new"], k))]
 
 
 def build(store, gate, perf, worker, now: float) -> dict:

@@ -147,8 +147,8 @@ document.documentElement.dataset.theme = localStorage.theme || (matchMedia("(pre
 
   <section id="more">
     <h2>More free providers</h2>
-    <p class="note">From the public lists that Lintello reads once a day. The lists are written by others and are often out of date, so check the limits on the provider's own page. A new provider needs a key and a short entry in Lintello's settings; this page has no login, so it takes no keys.</p>
-    <div class="scroll"><table><thead><tr><th>Provider</th><th>What the lists say</th><th class="nowrap">Models that answered</th></tr></thead><tbody></tbody></table></div>
+    <p class="note">The most interesting ones come first, the ones already tried or ruled out last. They come from the public lists that Lintello reads once a day. The lists are written by others and are often out of date, so check the limits on the provider's own page. A new provider needs a key and a short entry in Lintello's settings; this page has no login, so it takes no keys.</p>
+    <div class="scroll"><table><thead><tr><th>Provider</th><th>What we think of it</th><th>What the lists say</th><th class="nowrap">Models that answered</th></tr></thead><tbody></tbody></table></div>
   </section>
 </div>
 <div id="tip" hidden></div>
@@ -306,6 +306,7 @@ const plain = s => s.replace(/\s*\(https?:[^)]*\)/g, "").replace(/`/g, "");
 function more(d) {
   $("#more tbody").replaceChildren(...d.unused.map(u => h("tr", {},
     h("th", {scope: "row"}, h("a", {href: u.url, target: "_blank", rel: "noopener noreferrer"}, u.name), u.new || u.no_key ? h("small", {}, [u.new && "New in the lists", u.no_key && "Works without a key"].filter(Boolean).join(", ")) : null),
+    h("td", {}, u.verdict === "wanted" ? h("strong", {}, "Worth a key. ") : null, u.why || "Not looked at yet."),
     h("td", {}, plain(u.limits), u.models ? h("small", {}, plain(u.models)) : null), td(!u.answered || u.answered.endsWith(" 0") ? "Not tested" : u.answered, "nowrap"))));
 }
 

@@ -112,7 +112,7 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | agnes-3.0-flash | `agnes-3.0-flash` | lite | 512k | 64k | json, text, vision | agnes | on probation; adds about 4,100 tokens of its own to every prompt |
 | glm-4.7-flash@zai | `glm-4.7-flash` | medium | 200k | 64k | json, text | zai | 40 req/minute, measured; on probation |
 | glm-4.5-flash@zai | `glm-4.5-flash` | lite | 128k | 64k | json, text | zai | 25 req/minute, measured; on probation |
-| charon-1.2@merkium | `charon-1.2` | lite | 128k (not stated) | 16k | json, text | merkium | on probation |
+| charon-1.2@merkium | `charon-1.2` | lite | 1M | 16k | json, text | merkium | on probation |
 | neptune-1.1@merkium | `neptune-1.1` | lite | 1M | 16k | json, text | merkium | on probation |
 
 ## Free-allotment models discovered but not enabled

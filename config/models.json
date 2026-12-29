@@ -345,7 +345,7 @@
     {
      "unit": "requests",
      "mode": "interval",
-     "every_s": 2.1
+     "every_s": 2.5
     }
    ],
    "limits_source": "their documentation, 2026-12-29: one call every 2 seconds per key, no daily limit; Ceres is paid"
@@ -1898,7 +1898,7 @@
    "accounts": [
     "merkium"
    ],
-   "context_window": 128000,
+   "context_window": 1000000,
    "features": [
     "json",
     "text"

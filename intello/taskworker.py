@@ -367,11 +367,11 @@ class Worker:
                                   min_context=cand.model.context_window + 1)
                 else:
                     s.fail(tid, "context_overflow", e.message, retryable=False)
-            elif e.kind == "too_large":       # waiting never helps: another model, or tell the client to split
+            elif e.kind in ("too_large", "content_refused"):       # waiting never helps: another model, or tell the client
                 if self._others_left(row, out, cand):
                     s.retry_later(tid, 0, count_attempt=False, exclude_model=cand.model.name)
                 else:
-                    s.fail(tid, "request_too_large", e.message, retryable=False)
+                    s.fail(tid, "request_too_large" if e.kind == "too_large" else e.kind, e.message, retryable=False)
             elif e.kind in ("model_gone", "no_quota", "no_access"):
                 # a retired model (or one with no free quota) is not the task's fault: park it for a day, no attempt used
                 self.gate.hold(cand, now() + 86400, e.kind)

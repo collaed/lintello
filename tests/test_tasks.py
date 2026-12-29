@@ -271,6 +271,34 @@ def test_a_zero_quota_429_parks_the_model_but_a_normal_429_does_not():
     assert v["status"] == "done" and v["model_used"] == "big" and e.gate.held_until(tiny) > T0 + 80000
 
 
+REFUSED = '{"error":{"message":"Roleplaying (RP) requests are strictly not allowed","type":"policy_violation","code":"roleplay_not_allowed"}}'
+
+
+def test_a_refused_text_goes_to_another_model_and_its_account_stays_in_use():
+    """AetherComputee, 2026-12-29: 403 for a passage of a novel, and the whole account was parked as if the key were bad."""
+    seen = []
+
+    async def caller(cand, messages, max_tokens):
+        seen.append(cand.model.name)
+        if cand.model.name == "tiny":
+            raise llmcall.classify(403, REFUSED, {})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = Env(caller=caller)
+    _, t = e.submit()
+    for _ in range(2):
+        e.run(e.cycle())
+        e.t[0] += 60
+    _, pinned = e.submit(models=["tiny"], key="pinned")
+    for _ in range(3):
+        e.run(e.cycle())
+        e.t[0] += 60
+    tiny = next(c for c in e.reg.candidates(ENV) if c.model.name == "tiny")
+    v, p = (e.store.get(e.client["client_id"], x["task_id"]) for x in (t, pinned))
+    assert (v["status"], v["model_used"], v["attempts"]) == ("done", "big", 1)
+    assert (p["status"], p["error"]["code"]) == ("failed", "content_refused")
+    assert seen.count("tiny") == 2 and not e.gate.held_until(tiny)            # each text is sent there once, never again
+
+
 def test_no_credit_parks_the_account_for_a_day_a_bad_key_for_an_hour():
     assert llmcall.auth_hold_seconds(llmcall.classify(402, "payment required", {})) == 86400
     assert llmcall.auth_hold_seconds(llmcall.classify(401, "bad key", {})) == 3600

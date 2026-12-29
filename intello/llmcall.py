@@ -25,7 +25,7 @@ class CallResult:
 
 
 class ProviderError(Exception):
-    """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | no_access (403 for this model only) | server | client | network"""
+    """kind: rate_limit | context_overflow | too_large (one request over the per-minute token limit) | auth (401/402/403) | model_gone (404/410) | no_quota (429 with a zero limit) | no_access (403 for this model only) | content_refused (403 for this text) | server | client | network"""
 
     def __init__(self, kind, status=0, message="", retry_after=None, headers=None, daily_limit=None, account=False):
         super().__init__(f"{kind} ({status}): {message}")
@@ -43,6 +43,9 @@ _SHARED = re.compile(r'Rate limit exceeded: free-models-per-.*?"X-RateLimit-Rese
 
 # a licence to accept, a gated or restricted model
 _MODEL_403 = re.compile(r"model agreement|model requires|(this|the) model|access (to )?(the )?(model|@)|gated")
+
+
+_REFUSED = re.compile(r"policy_violation|content[_ ]policy|roleplay")
 
 
 _GONE = ("no longer available", "not found", "does not exist", "deprecated", "decommission", "has been removed",
@@ -112,6 +115,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("no_access", status, msg, None, h)
     if status == 401 and "paid_model_auth_required" in low:   # Kilo, about a free model, gone minutes later: not our key
         return ProviderError("server", status, msg, ra, h)
+    if status == 403 and _REFUSED.search(low):      # this text, not our key
+        return ProviderError("content_refused", status, msg, None, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now
         return ProviderError("auth", status, msg, None, h)
     if status in (400, 413, 422) and any(t in low for t in _OVERFLOW):

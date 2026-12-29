@@ -17,6 +17,7 @@
   "Runcrate": "We have a key. The free tier is switched off, it asks for $20.",
   "SambaNova Cloud": "We have a key. It refuses calls without a payment method.",
   "Hugging Face Serverless": "We have a key. It wants a card, for $0.10 a month.",
+  "Aion Labs": "We have a key. It wants a payment card, for 20,000 tokens a day: about 6 of our calls.",
   "Pollinations AI": "We have a key, but calls use paid credit.",
   "Zhipu AI": "The same free models as our Z.ai account.",
   "Z AI (Zhipu AI)": "The same free models as our Z.ai account.",

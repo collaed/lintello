@@ -345,7 +345,8 @@ class Worker:
             if e.headers:
                 self.gate.observe(cand, e.headers)
             est = max(1, row["context_tokens"] - out["max_tokens"])
-            if e.kind in ("context_overflow", "too_large", "server", "network"):
+            too_much_output = e.kind == "too_large" and "output tokens" in e.message      # says nothing about the input size
+            if e.kind in ("context_overflow", "too_large", "server", "network") and not too_much_output:
                 self._perf(cand, row, est, {"context_overflow": "overflow", "too_large": "overflow", "server": "server",
                                             "network": "timeout"}[e.kind], None, 0, detail=e.message)
             if e.kind in ("server", "network"):

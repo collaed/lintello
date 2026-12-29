@@ -94,6 +94,8 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
     h = {k.lower(): v for k, v in headers.items()}
     ra = retry_after(h)
     msg = body[:300]
+    if (status == 413 or status == 429 and "request too large" in low) and "per minute" in low:     # fits the model, never this account's rate limit
+        return ProviderError("too_large", status, msg, None, h)
     if status == 429 and not ra and "limit: 0" in low:   # the model has no free quota at all: waiting will not help
         return ProviderError("no_quota", status, msg, None, h)
     if status == 429 and "daily free allocation" in low:      # Cloudflare 3036, no header
@@ -112,8 +114,6 @@ def classify(status: int, body: str, headers: dict) -> ProviderError:
         return ProviderError("server", status, msg, ra, h)
     if status in (401, 402, 403):   # bad key, or no credit (402): the whole account is unusable for now
         return ProviderError("auth", status, msg, None, h)
-    if status == 413 and "per minute" in low:       # fits the model, never this account's rate limit
-        return ProviderError("too_large", status, msg, None, h)
     if status in (400, 413, 422) and any(t in low for t in _OVERFLOW):
         return ProviderError("context_overflow", status, msg, None, h)
     if status in (404, 410) and any(t in low for t in _GONE):   # the model itself is gone, not this request

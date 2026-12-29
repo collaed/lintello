@@ -45,6 +45,7 @@ class Perf:
                 kind TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER, latency_s REAL,
                 outcome TEXT NOT NULL, score REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS runs_model ON runs(model, ts)")
+            c.execute("CREATE INDEX IF NOT EXISTS runs_kind ON runs(model, kind, ts)")
             c.execute("CREATE INDEX IF NOT EXISTS runs_task ON runs(task_id)")
             have = {x["name"] for x in c.execute("PRAGMA table_info(runs)")}
             for col, typ in (("chars", "INTEGER"), ("detail", "TEXT"), ("judged", "REAL")):
@@ -186,7 +187,9 @@ class Perf:
     def quality(self, model: str, kind: str, min_samples: int = 5) -> dict | None:
         """Mean of the latest RECENT client scores for one task kind with its sample count, or None below min_samples scored runs
         (a model with no evidence is admitted, so the ledger can learn)."""
-        sc = [r["score"] for r in sorted(self._rows(model), key=lambda r: r["ts"]) if r["kind"] == kind and r["score"] is not None][-RECENT:]
+        with self._db() as c:
+            sc = [r[0] for r in c.execute("SELECT score FROM runs WHERE model=? AND kind=? AND ts>? AND score IS NOT NULL ORDER BY ts DESC LIMIT ?",
+                                          (model, kind, self.clock() - WINDOW_DAYS * 86400, RECENT))]
         if len(sc) < min_samples:
             return None
         # margin: the standard error, how far the mean of so few scores may be off by chance

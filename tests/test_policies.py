@@ -1185,6 +1185,47 @@ def test_recent_scores_outweigh_a_long_good_past():
     assert used(e, kind="write", prompt="a passage") == "mid"
 
 
+def test_min_quality_is_checked_without_reading_every_run_of_the_model(monkeypatch):
+    """Seen live: with 61,000 runs one check took 0.8 s, a pass 2 s, and other clients' work started at half its pace."""
+    e = env3()
+    for i in range(130):
+        e.t[0] += 1
+        e.perf.record("small", 1000, "ok", 1.0, 100, f"w{i}", "write")
+        e.perf.feedback(f"w{i}", 0.2 if i < 30 else 0.9)         # only the latest 100 count
+        e.perf.record("small", 1000, "ok", 1.0, 100, f"o{i}", "other")
+    monkeypatch.setattr(e.perf, "_rows", lambda model: pytest.fail("read every run"))
+    assert e.perf.quality("small", "write") == {"score": 0.9, "samples": 100, "margin": 0.0}
+    assert e.perf.quality("small", "other") is None and e.perf.quality("mid", "write") is None
+    with e.perf._db() as c:
+        plan = c.execute("EXPLAIN QUERY PLAN SELECT score FROM runs WHERE model=? AND kind=? AND ts>?", ("small", "write", 0)).fetchone()
+    assert "kind=?" in plan["detail"]                             # a rare kind of a busy model is found by index
+
+
+OTPM = ('{"error":{"message":"Request too large for model `qwen/qwen3.8-27b` in organization `org_1` service tier `on_demand` on output '
+        'tokens per minute (OTPM): Limit 1000, Requested 1496. The request\'s expected output tokens exceed the enforced limit; reduce '
+        'max_tokens (or the prompt)","type":"tokens","code":"rate_limit_exceeded"}}')
+
+
+def test_a_request_over_the_output_tokens_per_minute_goes_to_another_model_at_once():
+    """Seen live at Groq: a 429 that no waiting cures; the task tried the same model for minutes."""
+    assert llmcall.classify(429, OTPM, {}).kind == "too_large"
+    assert llmcall.classify(429, "Rate limit reached on output tokens per minute (OTPM): Limit 1000, Used 435, Requested 975", {}).kind == "rate_limit"
+    seen = []
+
+    async def caller(c, messages, max_tokens):
+        seen.append(c.model.name)
+        if len(seen) == 1:
+            raise llmcall.classify(429, OTPM, {})
+        return llmcall.CallResult("ok", 5, 5, {})
+    e = env3(caller=caller)
+    _, t = e.submit(mode="normal")
+    e.run(e.cycle())
+    e.run(e.cycle())
+    assert view(e, t)["status"] == "done" and view(e, t)["attempts"] == 1 and seen[1] != seen[0]
+    assert e.perf.ceiling(seen[0]) is None                        # says nothing about how long an input may be
+    assert e.gate.check(cand(e, seen[0]), 100, "normal").allowed
+
+
 def test_min_quality_needs_clear_evidence_not_one_weak_answer():
     """Live: 0.995 0.556 0.942 0.947 0.989 averages 0.886; at 0.9 the best model for the job was dropped over one chunk."""
     def score(e, model, scores):

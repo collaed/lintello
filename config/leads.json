@@ -1,7 +1,6 @@
 {
  "_comment": "What we think of the free providers in the public lists that have no account here: the overview page shows 'wanted' first, in this order, and 'tried' last. Names as in the lists. Judged 2026-12-29.",
  "wanted": {
-  "Token Harbor": "1,800 calls an hour with two good models. The weekly amount is not published.",
   "FreeInference": "Its GLM 5.3 Flash reads images, useful for covers. The daily amount is not published.",
   "Kado": "Up to 1,000 calls a day, but after 200 of them a backup model answers.",
   "LLM7.io": "15 to 30 calls a minute and many models. No daily limit is stated.",

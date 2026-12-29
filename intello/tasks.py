@@ -47,6 +47,7 @@ UNTESTED = 0.5           # fitness assumed for a model without enough runs, exce
 PIN_GAP = 0.2            # a model does not become a group's model while one this much better is available
 PIN_CALLS = 20           # calls a model should have left in the next hour to take on a whole group
 BUSY_GRACE_S = 180.0     # how long a task leaves a model that mostly fails for a good one that is busy
+PROVEN_WAIT_S = {"idle": 3600.0, "normal": 600.0}     # how long a task that two models failed waits for one with good results
 QUALITY_GAP = 0.1        # a model steps aside for one that is this much better for the task kind (doubled per tier up)
 RESULT_CACHE_S = 86400   # how long a client's own model answer can be served again ("cache" on a task)
 
@@ -1227,8 +1228,10 @@ class TaskStore:
 
     def _unproven(self, r, cand, now) -> bool:
         """A task that two models already failed is not for experiments: it waits for a model with good results for this
-        kind of task, when one will be free within the hour."""
-        if r["mode"] == "interactive" or not self.perf or len(json.loads(r["excluded_models"])) < 2:
+        kind of task, when one will be free before the wait ends (PROVEN_WAIT_S, counted from its start: a model that is
+        refused again and again is always free 'soon')."""
+        end = max(r["queued_at"], r["retry_at"]) + PROVEN_WAIT_S.get(r["mode"], 0)
+        if now >= end or not self.perf or len(json.loads(r["excluded_models"])) < 2:
             return False
         good = lambda c: (self._fitness(c.model.name, r) or 0) >= UNTESTED
         if good(cand):
@@ -1236,7 +1239,7 @@ class TaskStore:
         for other in self._cands():
             if other.model.name != cand.model.name and good(other) and self.static_ok(r, other):
                 d = self.gate.check(other, r["context_tokens"], self.gate_modes(r, other, now)[0], now)
-                if d.allowed or (d.wait_until and d.wait_until <= now + 3600):
+                if d.allowed or (d.wait_until and d.wait_until <= end):
                     return True
         return False
 

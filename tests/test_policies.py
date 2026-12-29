@@ -1400,6 +1400,27 @@ def test_after_two_empty_answers_a_task_waits_for_a_proven_model():
     assert not e.store._unproven(r(), cand(e, "small"), T0)
 
 
+def test_the_wait_for_a_proven_model_ends_even_when_its_pause_is_renewed_again_and_again():
+    """qwen4-35b-a3b@nv, refused 26 times in a row, was always 'free within the hour': a normal task waited for it while four models were free."""
+    e = env3()
+    for i in range(6):
+        e.perf.record("big", 100, "ok", 1, 50, f"tsk_{i}", "summary")
+    waits = {}
+    for mode in ("idle", "normal"):
+        _, t = e.submit(kind="summary", mode=mode, key=mode)
+        with e.store._db() as c:
+            c.execute("UPDATE tasks SET excluded_models='[\"x\",\"y\"]'")
+        r = e.store.row(t["task_id"])
+        waits[mode] = []
+        for at in range(0, 7200, 300):
+            e.gate.hold(cand(e, "big"), T0 + at + 200, "429")
+            if e.store._unproven(r, cand(e, "small"), T0 + at):
+                waits[mode].append(at)
+    assert max(waits["idle"]) == 3300 and max(waits["normal"]) == 300
+    e.gate.hold(cand(e, "big"), T0 + 1700, "429")                       # not due before the wait of a normal task ends
+    assert not e.store._unproven(r, cand(e, "small"), T0)
+
+
 # ---- a client sizing its own work (issues #1 and #9) -----------------------
 def test_a_client_can_cap_its_own_idle_calls_per_day():
     e = env3()

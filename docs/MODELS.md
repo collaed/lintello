@@ -49,6 +49,9 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | openrouter | openrouter | OPENROUTER_API_KEY | 1000 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
 | kilo | kilo | none needed | 110 req/hour rolling (about 120 per IP address allowed, measured) |
 | munito | munito | MUNITO_API_KEY | per-model only; free tier at low priority, nothing is billed without credit on the account |
+| agnes | agnes | AGNES_API_KEY | 20 req/minute rolling, no daily limit stated; only `agnes-3.0-flash` is free |
+| zai | zai | ZAI_API_KEY | per-model only: 40 (glm-4.7-flash) and 25 (glm-4.5-flash) req/minute, measured, often overloaded |
+| merkium | merkium | MERKIUM_API_KEY | one request every 2 s; Charon and Neptune are free, Ceres is not |
 
 ## Routable models (`config/models.json`)
 
@@ -106,6 +109,11 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | glm-5.3-flash@munito | `zai-org/glm-5.3-flash` | medium | 256k | 65k | json, reasoning, text, tools, vision | munito | 10 req/minute, 165000 tok/minute rolling; 1000000 tok/day fixed (reset 00:00 UTC); offered until 2026-12-29 |
 | inkling-2-mini@munito | `thinkingmachines/inkling-2-mini` | medium | 256k | 65k | json, reasoning, text, tools, vision | munito | 15 req/minute, 127500 tok/minute rolling; 4000000 tok/day fixed (reset 00:00 UTC); offered until 2027-01-05 |
 | gemma-4-12b@munito | `google/gemma-4-12b` | lite | 32k | 8k | json, text, tools | munito | 20 req/minute, 46000 tok/minute rolling; 4000000 tok/day fixed (reset 00:00 UTC); offered until 2027-01-05 |
+| agnes-3.0-flash | `agnes-3.0-flash` | lite | 512k | 64k | json, text, vision | agnes | on probation; adds about 4,100 tokens of its own to every prompt |
+| glm-4.7-flash@zai | `glm-4.7-flash` | medium | 200k | 64k | json, text | zai | 40 req/minute, measured; on probation |
+| glm-4.5-flash@zai | `glm-4.5-flash` | lite | 128k | 64k | json, text | zai | 25 req/minute, measured; on probation |
+| charon-1.2@merkium | `charon-1.2` | lite | 128k (not stated) | 16k | json, text | merkium | on probation |
+| neptune-1.1@merkium | `neptune-1.1` | lite | 1M | 16k | json, text | merkium | on probation |
 
 ## Free-allotment models discovered but not enabled
 

@@ -78,6 +78,30 @@
    "request_defaults": {
     "reasoning_effort": "none"
    }
+  },
+  "agnes": {
+   "base_url": "https://apihub.agnes-ai.com/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "privacy policy: free API inputs may be used to improve their models"
+   }
+  },
+  "zai": {
+   "base_url": "https://api.z.ai/api/paas/v4",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   },
+   "request_defaults": {
+    "thinking": {
+     "type": "disabled"
+    }
+   }
+  },
+  "merkium": {
+   "base_url": "https://chat.merkium.nl/api/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
   }
  },
  "accounts": {
@@ -285,6 +309,46 @@
    "max_concurrency": 3,
    "limits": [],
    "limits_source": "per model, docs.munito.ai/rate-limits, read 2026-12-26: free tier at low priority (503 when full); without credit on the account nothing is billed, a used-up day answers 429"
+  },
+  "agnes": {
+   "provider": "agnes",
+   "key_env": [
+    "AGNES_API_KEY"
+   ],
+   "max_concurrency": 4,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "their documentation, 2026-12-29: free users 20 a minute, no daily limit stated; measured the same day: 21 of 30 calls at once answered. Only agnes-3.0-flash is free, as a trial price that may end; the other models are billed to a balance"
+  },
+  "zai": {
+   "provider": "zai",
+   "key_env": [
+    "ZAI_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [],
+   "limits_source": "per model, measured 2026-12-29: Z.ai states none for its free Flash models. 1302 = too many at once, 1305 = overloaded, both as a 429 without a time"
+  },
+  "merkium": {
+   "provider": "merkium",
+   "key_env": [
+    "MERKIUM_API_KEY"
+   ],
+   "max_concurrency": 3,
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2.1
+    }
+   ],
+   "limits_source": "their documentation, 2026-12-29: one call every 2 seconds per key, no daily limit; Ceres is paid"
   }
  },
  "models": {
@@ -1751,6 +1815,119 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
    "until": "2027-01-05"
+  },
+  "agnes-3.0-flash": {
+   "provider": "agnes",
+   "model": "agnes-3.0-flash",
+   "tier": "lite",
+   "accounts": [
+    "agnes"
+   ],
+   "context_window": 524288,
+   "features": [
+    "json",
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "glm-4.7-flash@zai": {
+   "provider": "zai",
+   "model": "glm-4.7-flash",
+   "tier": "medium",
+   "accounts": [
+    "zai"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 40,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "measured",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "glm-4.5-flash@zai": {
+   "provider": "zai",
+   "model": "glm-4.5-flash",
+   "tier": "lite",
+   "accounts": [
+    "zai"
+   ],
+   "context_window": 128000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 25,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "measured",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "charon-1.2@merkium": {
+   "provider": "merkium",
+   "model": "charon-1.2",
+   "tier": "lite",
+   "accounts": [
+    "merkium"
+   ],
+   "context_window": 128000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "neptune-1.1@merkium": {
+   "provider": "merkium",
+   "model": "neptune-1.1",
+   "tier": "lite",
+   "accounts": [
+    "merkium"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
   }
  },
  "upstreams": {

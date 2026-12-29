@@ -7,7 +7,7 @@ It lists each provider's models (read-only calls, no completion quota) and compa
   no longer listed    reported only; a listing can be incomplete, and the canary decides whether the model still works
   context changed     reported only
 
-It also reads a public list of free LLM APIs (freelist.py) and reports what is new there; it never acts on it.
+It also reads public lists of free LLM APIs (freelist.py) and reports what is new there; it never acts on it.
 
 What it adds is deliberately modest: tier at most "medium" (a name proves nothing about quality; a person or the ledger
 can promote it), the tightest limits known for that provider, and few models per provider per day, because every model
@@ -60,7 +60,7 @@ class Custodian:
         self.steward = None              # a strong model that reviews the measurements (steward.py)
         self.examiner = None             # measures what a model can do (exam.py)
         self.curated = {n for n, m in registry.models.items() if m.kind == "llm"}
-        self.st = {"last_run": 0, "next_run": 0, "added": {}, "disabled": {}, "rejected": {}, "history": [], "public_list": {}, "listed": {}}
+        self.st = {"last_run": 0, "next_run": 0, "added": {}, "disabled": {}, "rejected": {}, "history": [], **{k: {} for k in freelist.LISTS}, "listed": {}}
         if os.path.exists(path):
             with open(path) as f:
                 self.st.update(json.load(f))
@@ -164,27 +164,28 @@ class Custodian:
             json.dump(self.st, f, indent=1)
         os.replace(tmp, self.path)
 
-    async def _read_public_list(self) -> dict:
-        old = self.st["public_list"]
+    async def _read_list(self, name: str) -> dict:
+        old, (url, parse) = self.st[name], freelist.LISTS[name]
         try:
-            new = freelist.parse(await asyncio.to_thread(self.directory))
+            new = parse(await asyncio.to_thread(self.directory, url))
         except Exception as e:                     # whatever it is, the review of our own providers must go on
             return {"status": f"failed: {type(e).__name__}", "new": [], "changed": [], "gone": []}
         if len(new) <= len(old) / 2:               # an error page or a new layout, not a mass closure
             return {"status": f"failed: {len(new)} entries found, {len(old)} before", "new": [], "changed": [], "gone": []}
-        self.st["public_list"] = new
+        self.st[name] = new
         return freelist.compare(old, new)
 
     async def run(self, now: float | None = None) -> dict:
         now = self.gate.clock() if now is None else now
         found = await asyncio.to_thread(self.lister, self.gate.env)
         rep = self.review(found, self._raw(), now)
-        rep["public_list"] = await self._read_public_list()
+        for name in freelist.LISTS:
+            rep[name] = await self._read_list(name)
         answered = any("models" in s for s in rep["providers"].values())
         self.st.update(last_run=now, next_run=now + (self.every_s if answered else RETRY_S))
         self.st["history"] = ([rep] + self.st["history"])[:30]
         self.save()
-        log.info("custodian: %s", json.dumps({k: rep[k] for k in ("providers", "added", "dropped", "now_paid", "free_again", "new_listed", "public_list")}))
+        log.info("custodian: %s", json.dumps({k: rep[k] for k in ("providers", "added", "dropped", "now_paid", "free_again", "new_listed", *freelist.LISTS)}))
         return rep
 
     async def run_if_due(self):
@@ -207,12 +208,13 @@ class Custodian:
             auto[name] = {**{k: a["spec"][k] for k in ("provider", "model", "tier", "context_window", "features")},
                           "added_at": a["at"],
                           "accounts": {c.account.name: self.canary.blocked(c) or "in use" for c in cands}}
-        listed = self.st["public_list"]
-        ours = [n for n, x in listed.items() if freelist.used(n, x, self.reg.providers)]
+        lists = {}
+        for name, (url, _) in freelist.LISTS.items():
+            ours = [n for n, x in self.st[name].items() if name != "topic" and freelist.used(n, x, self.reg.providers)]
+            lists[name] = {"source": url, "used_here": ours, "not_used_here": {n: x for n, x in self.st[name].items() if n not in ours}}
         return {**({"steward": self.steward.report()} if self.steward else {}),
                 **({"exam": self.examiner.report()} if self.examiner else {}),
-                "public_list": {"source": freelist.URL, "used_here": ours,
-                                "not_used_here": {n: x for n, x in listed.items() if n not in ours}},
+                **lists,
                 "enabled": self.every_s > 0, "last_run": self.st["last_run"] or None, "next_run": self.st["next_run"] or None,
                 "added_by_custodian": auto, "disabled": self.st["disabled"], "rejected": sorted(self.st["rejected"]),
                 "history": self.st["history"]}

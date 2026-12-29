@@ -25,10 +25,10 @@ def make(extra=(), curated=CURATED, status=None, answer=GOOD):
     e = Env(env=ENV3, reg=REG3, caller=caller)
     e.found = {"status": status or {p: "9 chat models" for p in ("p1", "p2", "p3")},
                "models": [rec(p, m) for p, m in curated] + list(extra)}
-    e.readme = ""
+    e.readme, e.status, e.topic = "", "{}", "{}"
     e.path = os.path.join(os.path.dirname(e.gate.db_path), "auto.json")
     e.cust = cu.Custodian(e.reg, e.gate, e.store.canary, e.path, lister=lambda env: e.found, every_s=86400,
-                           directory=lambda: e.readme)
+                           directory=lambda url: {freelist.URL: e.readme, freelist.TESTED_URL: e.status, freelist.TOPIC_URL: e.topic}[url])
     e.cust._raw = lambda: REG3
     e.worker.custodian = e.cust
     return e
@@ -244,14 +244,37 @@ def test_an_unreadable_list_changes_nothing(broken):
     e.run(e.cust.run())
     good = e.readme
     if broken is None:
-        def down():
+        def down(url):
             raise OSError("no route")
         e.cust.directory = down
     e.readme = broken
     rep = e.run(e.cust.run())
     assert rep["public_list"]["status"].startswith("failed") and rep["public_list"]["gone"] == [] and rep["providers"]
-    e.cust.directory, e.readme = (lambda: good), good
+    e.cust.directory, e.readme = (lambda url: good), good
     assert e.run(e.cust.run())["public_list"] == {"status": "3 providers", "new": [], "changed": [], "gone": []}
+
+
+def test_the_tested_list_and_the_topic_page_are_read_too():
+    e = make()
+    e.reg.providers["p1"]["base_url"] = "https://api.alpha.example/v1"
+    line = lambda n, ok=1, tag="fast": {"provider": n, "base_url": f"https://api.{n.lower()}.example/v1", "api_key_url": f"https://{n.lower()}.example/keys",
+                                        "tagline": tag, "free_models_count": 3, "probe_ok": ok, "probe_untested": 0}
+    repo = lambda n: {"full_name": n, "html_url": f"https://github.com/{n}", "description": "a list"}
+    e.status = json.dumps({"providers": [line("Alpha"), line("Beta")]})
+    e.topic = json.dumps({"items": [repo("a/one"), repo("b/two")]})
+    rep = e.run(e.cust.run())
+    assert rep["tested_list"] == {"status": "2 providers", "new": [], "changed": [], "gone": []} and rep["topic"]["new"] == []
+    assert rep["public_list"]["status"].startswith("failed")            # one list that fails does not stop the others
+    e.status = json.dumps({"providers": [line("Alpha", ok=0), line("Beta", ok=2, tag="1,000 a day"), line("Gamma")]})
+    e.topic = json.dumps({"items": [repo("a/one"), repo("b/two"), repo("c/three")]})
+    rep = e.run(e.cust.run())
+    assert rep["tested_list"]["new"] == ["Gamma"] and rep["topic"]["new"] == ["c/three"]
+    assert rep["tested_list"]["changed"] == [{"name": "Beta", "limits": ["fast", "1,000 a day"]}]       # a test result is no news
+    r = e.cust.report()
+    assert r["tested_list"]["used_here"] == ["Alpha"] and r["tested_list"]["not_used_here"]["Beta"] == {
+        "url": "https://beta.example/keys", "api": "https://api.beta.example/v1", "models": "", "limits": "1,000 a day",
+        "no_key": False, "answered": "2 of 3"}
+    assert set(r["topic"]["not_used_here"]) == {"a/one", "b/two", "c/three"}
 
 
 def test_a_router_added_under_an_older_rule_is_forgotten_at_the_next_start():

@@ -112,6 +112,13 @@
    "request_defaults": {
     "reasoning_effort": "none"
    }
+  },
+  "opentyphoon": {
+   "base_url": "https://api.opentyphoon.ai/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "terms: inputs may be used to improve their models"
+   }
   }
  },
  "accounts": {
@@ -378,6 +385,22 @@
     }
    ],
    "limits_source": "terms and /v1/usage, 2026-12-29: the free '10M tokens a week' assume 95.5% cached input; not cached that is 641,000 a week (Monday 00:00 UTC), here a seventh of it each day. A spent week pauses, nothing is billed"
+  },
+  "opentyphoon": {
+   "provider": "opentyphoon",
+   "key_env": [
+    "OPENTYPHOON_API_KEY"
+   ],
+   "max_concurrency": 6,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "their documentation: 5 a second, 200 a minute, no daily limit. Measured 2026-12-29: 13 answers a minute with 10 calls at once, 20 to 95 s each, and HTTP 429 now and then far below the stated rate"
   }
  },
  "models": {
@@ -1978,6 +2001,26 @@
    "limits_source": "account",
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0
+  },
+  "typhoon-v2.5-30b@opentyphoon": {
+   "provider": "opentyphoon",
+   "model": "typhoon-v2.5-30b-a3b-instruct",
+   "tier": "lite",
+   "accounts": [
+    "opentyphoon"
+   ],
+   "context_window": 131072,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
   }
  },
  "upstreams": {

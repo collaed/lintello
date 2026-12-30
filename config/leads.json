@@ -2,12 +2,10 @@
  "_comment": "What we think of the free providers in the public lists that have no account here: the overview page shows 'wanted' first, in this order, and 'tried' last. Names as in the lists. Judged 2026-12-29.",
  "wanted": {
   "LLM7.io": "15 to 30 calls a minute and many models. No daily limit is stated.",
-  "Heli": "Large models, GLM 5.3 and Nemotron 3 Ultra, for the hardest tasks. Only 100 calls a day.",
-  "Malibu": "1 million tokens a day, but not every account qualifies.",
-  "MegaNova AI": "550 calls a day over several models.",
-  "Vaaya": "GPT-OSS 120B, for 200,000 tokens a day."
+  "Heli": "Large models, GLM 5.3 and Nemotron 3 Ultra, for the hardest tasks. Only 100 calls a day."
  },
  "tried": {
+  "MegaNova AI": "We have a key. Weak answers (0.04 to 0.46 of 1), and its terms rule out unattended use of the free models.",
   "BlockRun": "Needs no key, but its free capacity was used up at each of our tries.",
   "GrexLabs": "Needs no key, but did not answer.",
   "AI Horde": "We have a key. 23 to 71 seconds a call, and weak answers.",

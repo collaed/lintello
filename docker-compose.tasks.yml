@@ -35,6 +35,9 @@ services:
       - KADO_API_KEY
       - REQUESTY_API_KEY
       - FREEINFERENCE_API_KEY
+      - VAAYA_API_KEY
+      - UNCENSOREDLABS_API_KEY
+      - MALIBU_API_KEY
       - STANDARD_EBOOKS_BASIC
       - INTELLO_USER_AGENT=${INTELLO_USER_AGENT:-Lintello/1.0 (self-hosted API queue)}
       - INTELLO_TASK_AUTH=${INTELLO_TASK_AUTH:-trust}

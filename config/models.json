@@ -169,6 +169,33 @@
    "request_defaults": {
     "reasoning_effort": "low"
    }
+  },
+  "vaaya": {
+   "base_url": "https://vaaya.ai/api/llm/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "its pages, 2026-12-30: prompts are never used to train and DeepInfra, which runs the free models, does not keep them; it keeps token counts and a short prefix of the first message without personal data"
+   }
+  },
+  "uncensoredlabs": {
+   "base_url": "https://uncensoredlabs.dev/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown",
+    "retention": "its privacy policy: the gateway does not store prompts or answers; it does not say who runs the models"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "malibu": {
+   "base_url": "https://api.malibu.tech/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown",
+    "retention": "its terms: routed models go to outside hosts with their own retention"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   }
  },
  "accounts": {
@@ -611,6 +638,68 @@
     ]
    },
    "limits_source": "every answer states it (usage.quota), 2026-12-30: $8.00 a day at list price, reset at 00:00 UTC; one credit is a thousandth of a dollar. One request at a time (a second one gets a 429). Nothing is billed. Its terms allow it to limit heavy automated use. deepseek-v4-flash, qwen4-35b-a3b and qwen3.6-35b share the budget and the one slot, and scored lower on our own work, so they are left out"
+  },
+  "vaaya": {
+   "provider": "vaaya",
+   "key_env": [
+    "VAAYA_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "tokens",
+     "amount": 195000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "18:30",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 25,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "its terms, 2026-12-30: 200,000 tokens a day (the header x-vaaya-free-tokens-left agrees) and 30 requests a minute, reset at midnight in India. After that free calls are refused; going on with credit is off unless the owner turns it on. Only the ':free' models. gpt-oss-120b:free took 24 s a call and was busy twice in seven, so it is left out"
+  },
+  "uncensoredlabs": {
+   "provider": "uncensoredlabs",
+   "key_env": [
+    "UNCENSOREDLABS_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 9,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "its headers and model list, 2026-12-30: 10 a minute and 2 at once, no daily limit stated, 'limited time'. Only ids ending in ':free' cost nothing (they are not in GET /v1/models); the others would use the $0.10 trial credit. qwen4-35b-a3b-abliterated:free was busy in all of 28 tries, mistral-5-nano-abliterated:free took 45 s and was cut off in 3 of 7"
+  },
+  "malibu": {
+   "provider": "malibu",
+   "key_env": [
+    "MALIBU_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     },
+     "amount": 25
+    }
+   ],
+   "limits_source": "its documentation, 2026-12-30: 25 calls a day over all '-free' models without a deposit, then 429; never billed, and the balance is 0. The other allowance, 1M tokens a day of glm-5.3-flash-uncensored on volunteers' Macs, is left out: busy, it did not finish 7 tasks in 25 minutes"
   }
  },
  "models": {
@@ -2406,6 +2495,71 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
    "json_mode": true
+  },
+  "deepseek-v4.1-flash@vaaya": {
+   "provider": "vaaya",
+   "model": "deepseek/deepseek-v4.1-flash:free",
+   "tier": "medium",
+   "accounts": [
+    "vaaya"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "muse-glimmer-1.5@uncensoredlabs": {
+   "provider": "uncensoredlabs",
+   "model": "muse-glimmer-1.5-abliterated:free",
+   "tier": "medium",
+   "accounts": [
+    "uncensoredlabs"
+   ],
+   "context_window": 262144,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "gpt-6-luna@malibu": {
+   "provider": "malibu",
+   "model": "gpt-6-luna-free",
+   "tier": "large",
+   "accounts": [
+    "malibu"
+   ],
+   "context_window": 131072,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
   }
  },
  "upstreams": {

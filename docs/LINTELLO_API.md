@@ -166,7 +166,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 *Per-client default*: `PUT /api/v1/admin/clients/{client_id}/policy` with the same fields (also accepted as `policy` on `POST /admin/clients`), shown by `GET /me`. A task may **narrow** it (intersection of allow-lists, union of deny-lists, `no_training` cannot be lifted) and never widen it. Unknown provider or model names are a `422`, so a typo cannot silently starve a task.
 
-*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq` declares `false`, `google` (unpaid quota) declares `true`, the others `unknown`, so `data: "no_training"` currently means Groq only. The operator should check these against the current terms and edit them. The operator of the installation in section 12 has accepted that providers may train on what is sent, so `any` stays its default and no client policy is set. `GET /capacity?data=no_training` shows what the stricter choice would cost.
+*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq`, `dlnew` and `kado` declare `false`, `google` (unpaid quota), `kilo`, `agnes`, `opentyphoon`, `tokenharbor` and `requesty` declare `true`, the others `unknown`, so `data: "no_training"` currently means those three. The operator should check these against the current terms and edit them. The operator of the installation in section 12 has accepted that providers may train on what is sent, so `any` stays its default and no client policy is set. `GET /capacity?data=no_training` shows what the stricter choice would cost.
 
 If the filters remove every capable model: `422 no_capable_model` with `failed_constraint` (`providers`, `models` or `data`), `reason` (`provider_not_allowed`, `model_not_allowed`, `data_policy`), `closest_model`, the effective `filters` and the `removed` list. `POST /tasks/validate` returns `removed_by_filters`, and `GET /tasks/{id}/explain` returns `removed` (with reasons such as `excluded_for_task`, `min_quality`, `affinity_pin`) next to `candidates`. `GET /tasks/stats` counts the removals for queued work (`candidates_removed_for_queued_tasks`) and rejected submits per day (`rejected_submits_by_day`). Upstream (HTTP) tasks are exempt: they name their upstream explicitly.
 
@@ -395,6 +395,7 @@ HTTP body: `{"error": {"code", "message", …}}`.
 |---|---|---|
 | 400 | `invalid_json` | body is not JSON |
 | 401 | `unauthorized` | key required/unknown (only when `INTELLO_TASK_AUTH=key`) |
+| 403 | `inline_only` | `input.ref`, `callback` and `upstream` are refused on requests with the header `X-Intello-Inline-Only`, which a proxy sets for a client outside the LAN |
 | 404 | `not_found` | no such task for your client (tasks are private to a client) |
 | 409 | `key_conflict` · `task_running` · `not_queued` · `not_final` | idempotency conflict; cannot change/cancel a running task |
 | 413 | `input_too_large` · `batch_too_large` | use `input.ref`; max 500 per batch |

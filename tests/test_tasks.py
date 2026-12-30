@@ -731,6 +731,11 @@ def test_http_roundtrip():
     assert c.patch(f"/api/v1/tasks/{tid}", json={"priority": 90}, headers=h).json()["priority"] == 90
     assert c.delete(f"/api/v1/tasks/{tid}", headers=h).json()["status"] == "cancelled"
     assert c.post("/api/v1/tasks/batch", json={"tasks": [BODY, {"nope": 1}]}, headers=h).json()["results"][1]["http_status"] == 422
+    outside = {**h, "X-Intello-Inline-Only": "1"}        # set by the bridge for a client outside the LAN
+    for extra in ({"input": {"ref": "http://192.168.3.1/"}}, {"callback": {"url": "http://192.168.3.1/"}}, {"upstream": "x"}):
+        r = c.post("/api/v1/tasks", json={**BODY, **extra}, headers=outside)
+        assert (r.status_code, r.json()["error"]["code"]) == (403, "inline_only"), r.text
+    assert c.post("/api/v1/tasks", json=BODY, headers=outside).status_code == 202
     os.environ["INTELLO_TASK_AUTH"] = "key"
     try:
         assert c.post("/api/v1/tasks", json=BODY, headers=h).status_code == 401

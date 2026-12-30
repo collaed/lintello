@@ -45,7 +45,12 @@ async def _json(request: Request):
 
 @router.post("/tasks", status_code=202)
 async def submit(request: Request):
-    status, body = _store().submit(_client(request), await _json(request))
+    task = await _json(request)
+    if request.headers.get("X-Intello-Inline-Only") and isinstance(task, dict) and (
+            (isinstance(task.get("input"), dict) and task["input"].get("ref")) or task.get("callback") or task.get("upstream")):
+        # set by a proxy in front of a client outside the LAN, which must not reach LAN addresses through Lintello
+        raise TaskError(403, "inline_only", "input.ref, callback and upstream are not available over this connection")
+    status, body = _store().submit(_client(request), task)
     state["worker"].wake.set()
     return JSONResponse(body, status_code=status)
 

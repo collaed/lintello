@@ -149,6 +149,16 @@
    "request_defaults": {
     "safety_identifier": "lintello"
    }
+  },
+  "requesty": {
+   "base_url": "https://router.requesty.ai/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "30 days at NVIDIA, which runs the free Nemotron models"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
   }
  },
  "accounts": {
@@ -539,6 +549,32 @@
     }
    ],
    "limits_source": "its documentation, 2026-12-29: 1,000 requests or 2M tokens a day per person, 60 a minute, 5 at once. We are one person, so one safety_identifier for all projects. 60 an hour spreads them over the day. No advert in the answers to four texts about shopping and travel"
+  },
+  "requesty": {
+   "provider": "requesty",
+   "key_env": [
+    "REQUESTY_API_KEY"
+   ],
+   "max_concurrency": 1,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "its documentation, 2026-12-30: 200 requests a day and 20 a minute over all free models without a balance; the hour of the reset is assumed. Measured: one request at a time, and about half are refused at once when NVIDIA is busy. The balance is 0 and the key's monthly limit is 0, so nothing can be billed"
   }
  },
  "models": {
@@ -2293,6 +2329,24 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
    "json_mode": true
+  },
+  "nemotron-3-ultra@requesty": {
+   "provider": "requesty",
+   "model": "nvidia/nemotron-3-ultra-550b-a55b",
+   "tier": "large",
+   "accounts": [
+    "requesty"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "probation": true
   }
  },
  "upstreams": {

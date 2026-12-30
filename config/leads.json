@@ -4,7 +4,6 @@
   "FreeInference": "Its GLM 5.3 Flash reads images, useful for covers. The daily amount is not published. We have applied and wait for its approval.",
   "LLM7.io": "15 to 30 calls a minute and many models. No daily limit is stated.",
   "Heli": "Large models, GLM 5.3 and Nemotron 3 Ultra, for the hardest tasks. Only 100 calls a day.",
-  "Requesty": "Large models too, 200 calls a day.",
   "Malibu": "1 million tokens a day, but not every account qualifies.",
   "MegaNova AI": "550 calls a day over several models.",
   "Vaaya": "GPT-OSS 120B, for 200,000 tokens a day."

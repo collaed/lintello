@@ -57,6 +57,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | aethercomputee | aethercomputee | AETHERCOMPUTEE_API_KEY | 4 req/minute rolling (stated 5, all models together), 1600000 tok/day fixed (reset 18:30 UTC); the owner claims the allowance by hand each day |
 | tokenharbor | tokenharbor | TOKENHARBOR_API_KEY | 15 req/hour rolling (stated 1,800, but it pauses the model after a burst), 107 thousandths of a dollar at list price/day fixed (reset 17:30 UTC), a seventh of the measured weekly allowance |
 | kado | kado | KADO_API_KEY | 1000 req/day and 2000000 tok/day fixed (reset 00:00 UTC), 60 req/hour rolling to spread them |
+| requesty | requesty | REQUESTY_API_KEY | 200 req/day fixed (reset 00:00 UTC assumed), 20 req/minute rolling, one at a time; only models priced at 0 are free |
 
 ## Routable models (`config/models.json`)
 
@@ -126,6 +127,7 @@ Tier is curated by hand: lite < medium < large. A model listed under two account
 | mimo-2.6-flash@aether | `mimo-2.6-flash` | lite | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
 | deepseek-v4.1-flash@tokenharbor | `deepseek-v4.1-flash:free` | medium | 1M | 64k | json, reasoning, text, vision | tokenharbor | on probation; about 190 calls a day |
 | kado@kado | `kado` | medium | 128k | 16k | json, text, vision | kado | on probation; a router, the model behind it may change |
+| nemotron-3-ultra@requesty | `nvidia/nemotron-3-ultra-550b-a55b` | large | 1M | 65k | reasoning, text, tools | requesty | on probation; exam 0.92 and 0.85 without reasoning, none finished with it |
 | glm-5.3-flash@aether | `glm-5.3-flash` | medium | 200k | 128k | json, reasoning, text | aethercomputee | on probation |
 
 ## Free-allotment models discovered but not enabled

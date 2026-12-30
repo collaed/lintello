@@ -49,7 +49,7 @@ Anthropic: only a placeholder key exists. NVIDIA: the listing gives no context w
 | openrouter | openrouter | OPENROUTER_API_KEY | 1000 req/day fixed (reset 00:00 UTC); 20 req/minute rolling |
 | kilo | kilo | none needed | 110 req/hour rolling (about 120 per IP address allowed, measured) |
 | munito | munito | MUNITO_API_KEY | per-model only; free tier at low priority, nothing is billed without credit on the account |
-| agnes | agnes | AGNES_API_KEY | 20 req/minute rolling, 1000 req/day fixed (measured; reset 00:00 UTC assumed); only `agnes-3.0-flash` is free |
+| agnes | agnes | AGNES_API_KEY | 20 req/minute rolling, 1000 req/day fixed (both measured: it resets at 00:00 UTC); only `agnes-3.0-flash` is free |
 | zai | zai | ZAI_API_KEY | per-model only: 40 (glm-4.7-flash) and 25 (glm-4.5-flash) req/minute, measured, often overloaded |
 | merkium | merkium | MERKIUM_API_KEY | one request every 2 s; Charon and Neptune are free, Ceres is not |
 | dlnew | dlnew | DLNEW_API_KEY | 90000 tok/day fixed (reset 00:00 UTC), a seventh of the weekly allowance |

@@ -381,7 +381,7 @@
      }
     }
    ],
-   "limits_source": "their documentation, 2026-12-29: free users 20 a minute. No daily limit stated, but the same day, after about 1,000 calls: \"You have used up today's text quota and are now limited to 1 request every 5 minutes\"; the hour of the reset is assumed. Only agnes-3.0-flash is free, as a trial price that may end; the other models are billed to a balance"
+   "limits_source": "their documentation, 2026-12-29: free users 20 a minute. No daily limit stated, but the same day, after about 1,000 calls: \"You have used up today's text quota and are now limited to 1 request every 5 minutes\"; it was open again right after 00:00 UTC on 2026-12-30. Only agnes-3.0-flash is free, as a trial price that may end; the other models are billed to a balance"
   },
   "zai": {
    "provider": "zai",

@@ -159,6 +159,16 @@
    "request_defaults": {
     "reasoning_effort": "none"
    }
+  },
+  "freeinference": {
+   "base_url": "https://freeinference.org/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "terms of 2026-12-07: a research service at Harvard; prompts and answers are logged, and anonymised data may be published"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
   }
  },
  "accounts": {
@@ -575,6 +585,32 @@
     }
    ],
    "limits_source": "its documentation, 2026-12-30: 200 requests a day and 20 a minute over all free models without a balance; the hour of the reset is assumed. Measured: one request at a time, and about half are refused at once when NVIDIA is busy. The balance is 0 and the key's monthly limit is 0, so nothing can be billed"
+  },
+  "freeinference": {
+   "provider": "freeinference",
+   "key_env": [
+    "FREEINFERENCE_API_KEY"
+   ],
+   "max_concurrency": 1,
+   "limits": [
+    {
+     "unit": "credits",
+     "amount": 7900,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "credits_per_m_tokens": {
+    "glm-5.3-flash": [
+     300,
+     1000
+    ]
+   },
+   "limits_source": "every answer states it (usage.quota), 2026-12-30: $8.00 a day at list price, reset at 00:00 UTC; one credit is a thousandth of a dollar. One request at a time (a second one gets a 429). Nothing is billed. Its terms allow it to limit heavy automated use. deepseek-v4-flash, qwen4-35b-a3b and qwen3.6-35b share the budget and the one slot, and scored lower on our own work, so they are left out"
   }
  },
  "models": {
@@ -2347,6 +2383,29 @@
    "cost_per_1k_input": 0,
    "cost_per_1k_output": 0,
    "probation": true
+  },
+  "glm-5.3-flash@freeinference": {
+   "provider": "freeinference",
+   "model": "glm-5.3-flash",
+   "tier": "medium",
+   "accounts": [
+    "freeinference"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 131072,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
   }
  },
  "upstreams": {

@@ -158,7 +158,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 | Field | Meaning |
 |---|---|
-| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`, `munito`, `agnes`, `zai`, `merkium`, `dlnew`, `opentyphoon`, `aethercomputee`, `tokenharbor`, `kado`, `requesty`) |
+| `providers` | allow-list of provider names (`groq`, `google`, `mistral`, `cohere`, `cloudflare`, `openrouter`, `nvidia`, `kilo`, `munito`, `agnes`, `zai`, `merkium`, `dlnew`, `opentyphoon`, `aethercomputee`, `tokenharbor`, `kado`, `requesty`, `freeinference`) |
 | `exclude_providers` | deny-list |
 | `models` | exact model names from `GET /models` (their order is also the start order for a group, 5b) |
 | `exclude_models` | model names to leave out. For a **second opinion** send the same task under a new `key` (e.g. `<key>/2`) with `exclude_models: ["<model_used of the first answer>"]`: no score, no `replace` and no change to the prompt needed, and the first answer stays |
@@ -166,7 +166,7 @@ Applied after capability matching, so the error says whether *nothing is big eno
 
 *Per-client default*: `PUT /api/v1/admin/clients/{client_id}/policy` with the same fields (also accepted as `policy` on `POST /admin/clients`), shown by `GET /me`. A task may **narrow** it (intersection of allow-lists, union of deny-lists, `no_training` cannot be lifted) and never widen it. Unknown provider or model names are a `422`, so a typo cannot silently starve a task.
 
-*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq`, `dlnew` and `kado` declare `false`, `google` (unpaid quota), `kilo`, `agnes`, `opentyphoon`, `tokenharbor` and `requesty` declare `true`, the others `unknown`, so `data: "no_training"` currently means those three. The operator should check these against the current terms and edit them. The operator of the installation in section 12 has accepted that providers may train on what is sent, so `any` stays its default and no client policy is set. `GET /capacity?data=no_training` shows what the stricter choice would cost.
+*Declared, not verified.* `config/models.json` carries a `data_policy` per provider. Today: `groq`, `dlnew` and `kado` declare `false`, `google` (unpaid quota), `kilo`, `agnes`, `opentyphoon`, `tokenharbor`, `requesty` and `freeinference` declare `true`, the others `unknown`, so `data: "no_training"` currently means those three. The operator should check these against the current terms and edit them. The operator of the installation in section 12 has accepted that providers may train on what is sent, so `any` stays its default and no client policy is set. `GET /capacity?data=no_training` shows what the stricter choice would cost.
 
 If the filters remove every capable model: `422 no_capable_model` with `failed_constraint` (`providers`, `models` or `data`), `reason` (`provider_not_allowed`, `model_not_allowed`, `data_policy`), `closest_model`, the effective `filters` and the `removed` list. `POST /tasks/validate` returns `removed_by_filters`, and `GET /tasks/{id}/explain` returns `removed` (with reasons such as `excluded_for_task`, `min_quality`, `affinity_pin`) next to `candidates`. `GET /tasks/stats` counts the removals for queued work (`candidates_removed_for_queued_tasks`) and rejected submits per day (`rejected_submits_by_day`). Upstream (HTTP) tasks are exempt: they name their upstream explicitly.
 
@@ -416,7 +416,7 @@ HTTP body: `{"error": {"code", "message", …}}`.
 
 ## 12. Current deployment notes
 
-- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), Munito, Kilo (no key), Agnes, Z.ai, Merkium, dl.new, OpenTyphoon, AetherComputee, Token Harbor and Kado (since 2026-12-29, on probation until their test calls pass), Requesty (since 2026-12-30, only Nemotron 3 Ultra, 200 calls a day), NVIDIA (hosted trial models; terms are for evaluation, limits unpublished), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
+- Providers with keys on the service: Groq, Google (two keys = two independent quotas), Cohere, Cloudflare Workers AI, OpenRouter (`:free` models), Munito, Kilo (no key), Agnes, Z.ai, Merkium, dl.new, OpenTyphoon, AetherComputee, Token Harbor and Kado (since 2026-12-29, on probation until their test calls pass), Requesty (since 2026-12-30, only Nemotron 3 Ultra, 200 calls a day), FreeInference (since 2026-12-30, GLM 5.3 Flash with vision, about 4,000 chapter summaries a day), NVIDIA (hosted trial models; terms are for evaluation, limits unpublished), Mistral. The **Mistral key currently returns HTTP 402 (no credit)**, so its account is parked; check `held_until` in `GET /quota`.
 - Declared limits and reset times are unverified except where `source` is `header` (Groq). Google and OpenRouter send no rate-limit headers, so their counts are local.
 - The header probe makes one 1-token call per LLM account every 6 hours (`INTELLO_PROBE_HOURS`, 0 = off).
 - The old synchronous routes report their usage and provider headers to the same gate when the full application runs; the lean deployment has no synchronous routes.

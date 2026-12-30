@@ -797,6 +797,18 @@ def test_interactive_mode_task_uses_the_reserve_and_goes_first():
     assert e.store.next_for(tiny)["task_id"] == hi["task_id"]
 
 
+def test_headers_that_count_something_else_are_ignored_where_the_account_says_so():
+    """Malibu's x-ratelimit-remaining-requests is about simultaneous calls: 0 left there does not end the day."""
+    for ignore, remaining in ((False, 0), (True, 99)):
+        reg = copy.deepcopy(REG)
+        reg["accounts"]["a-lite"]["ignore_headers"] = ignore
+        e = Env(reg=reg)
+        tiny = next(c for c in e.reg.candidates(ENV) if c.model.name == "tiny")
+        e.gate.record(tiny, 1, "normal", {"x-ratelimit-remaining-requests": "0"})
+        snap = next(s for s in e.gate.snapshot() if s["model"] == "tiny")
+        assert snap["rules"][0]["remaining"] == remaining, ignore
+
+
 def test_header_without_reset_expires_after_ttl():
     e = Env()
     tiny = [c for c in e.reg.candidates(ENV) if c.model.name == "tiny"][0]

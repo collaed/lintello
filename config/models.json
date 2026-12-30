@@ -699,7 +699,8 @@
      "amount": 25
     }
    ],
-   "limits_source": "its documentation, 2026-12-30: 25 calls a day over all '-free' models without a deposit, then 429; never billed, and the balance is 0. The other allowance, 1M tokens a day of glm-5.3-flash-uncensored on volunteers' Macs, is left out: busy, it did not finish 7 tasks in 25 minutes"
+   "limits_source": "its documentation, 2026-12-30: 25 calls a day over all '-free' models without a deposit, then 429; never billed, and the balance is 0. The other allowance, 1M tokens a day of glm-5.3-flash-uncensored on volunteers' Macs, is left out: busy, it did not finish 7 tasks in 25 minutes. Its x-ratelimit-remaining-requests header counts simultaneous calls (2)",
+   "ignore_headers": true
   }
  },
  "models": {

@@ -54,6 +54,7 @@ class Account:
     credit_prices: dict = field(default_factory=dict, compare=False)
     # {"url", "what"}: a person must claim the allowance there after each daily reset
     claim: dict | None = field(default=None, compare=False)
+    ignore_headers: bool = False    # its x-ratelimit headers count something else than the limits here
 
     @property
     def idle_slots(self) -> int:
@@ -290,7 +291,7 @@ def load(path: str = None) -> Registry:
     accounts = {
         n: Account(n, a["provider"], tuple(a["key_env"]), tuple(Rule.parse(r) for r in a.get("limits", [])),
                    a.get("max_concurrency", 1), credit_prices=a.get("credits_per_m_tokens", {}), key_optional=a.get("key_optional", False),
-                   claim=a.get("claim"))
+                   claim=a.get("claim"), ignore_headers=a.get("ignore_headers", False))
         for n, a in raw["accounts"].items()
     }
     models = {}

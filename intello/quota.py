@@ -195,6 +195,8 @@ class Gate:
 
     def observe(self, cand, headers: dict, now=None):
         """Store provider-reported remaining credit (works on 429 responses too)."""
+        if cand.account.ignore_headers:
+            return
         now = self.clock() if now is None else now
         h = {k.lower(): v for k, v in headers.items()}
         rr = _num(h.get("x-ratelimit-remaining-requests"))

@@ -1,0 +1,28 @@
+{
+ "_comment": "What we think of the free providers in the public lists that have no account here: the overview page shows 'wanted' first, in this order, and 'tried' last. Names as in the lists. Judged 2026-12-29.",
+ "wanted": {
+  "LLM7.io": "15 to 30 calls a minute and many models. No daily limit is stated.",
+  "Heli": "Large models, GLM 5.3 and Nemotron 3 Ultra, for the hardest tasks. Only 100 calls a day."
+ },
+ "tried": {
+  "NexRoute": "We have a key. Its one free chat model, Granite 4.0 Micro, is weak (0.29 of 1) and we already have it through Cloudflare; 100,000 tokens a day.",
+  "MegaNova AI": "We have a key. Weak answers (0.04 to 0.46 of 1), and its terms rule out unattended use of the free models.",
+  "BlockRun": "Needs no key, but its free capacity was used up at each of our tries.",
+  "GrexLabs": "Needs no key, but did not answer.",
+  "AI Horde": "We have a key. 23 to 71 seconds a call, and weak answers.",
+  "Runcrate": "We have a key. The free tier is switched off, it asks for $20.",
+  "SambaNova Cloud": "We have a key. It refuses calls without a payment method.",
+  "Hugging Face Serverless": "We have a key. It wants a card, for $0.10 a month.",
+  "Aion Labs": "We have a key. It wants a payment card, for 20,000 tokens a day: about 6 of our calls.",
+  "Pollinations AI": "We have a key, but calls use paid credit.",
+  "Zhipu AI": "The same free models as our Z.ai account.",
+  "Z AI (Zhipu AI)": "The same free models as our Z.ai account.",
+  "OVHcloud AI Endpoints": "2 calls a minute, 1,000 characters each.",
+  "Fruit AI Relay": "One small allowance shared by all its users.",
+  "ModelScope": "Wants a phone number and an identity check.",
+  "AMD Radeon Cloud": "One credit a day.",
+  "OpenCode Zen": "Its free models only work inside its own app.",
+  "GitHub Models": "Closed.",
+  "Glhf.chat": "The site was down."
+ }
+}

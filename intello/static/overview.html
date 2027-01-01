@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lintello</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 3h14v3H1zM3 8h2v6H3zM7 10h2v4H7zM11 7h2v7h-2z' fill='%23007f9b'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light;
+  --ground: #e6edef; --sheet: #fafcfc; --ink: #14272e; --soft: #4d626b; --line: #ccd8dc; --track: #dbe5e8;
+  --bar: #007f9b; --tick: #d9591a; --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d; --link: #086a7c;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0f1d23; --sheet: #172a32; --ink: #e5eef1; --soft: #9fb4bc; --line: #2c434d; --track: #25404a;
+  --bar: #1f9db3; --tick: #ea7a3c; --good: #0aac23; --warn: #fbb315; --bad: #ee5f60; --link: #6cc9da;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink); font-size: 1rem; line-height: 1.45;
+  font-family: Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", "Source Sans 3", sans-serif;
+}
+.wrap { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem 4rem; }
+a { color: var(--link); text-underline-offset: .15em; }
+:focus-visible { outline: 2px solid var(--tick); outline-offset: 2px; border-radius: 2px; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 1px solid var(--soft); border-radius: 4px; padding: .2rem .7rem; cursor: pointer; }
+button:hover { border-color: var(--ink); background: var(--track); }
+button:disabled { opacity: .6; cursor: default; }
+
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.5rem; padding: 1.1rem 0; }
+nav strong { font-size: 1.15rem; margin-right: auto; }
+nav a { color: var(--ink); text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+
+h1 { font-size: clamp(1.9rem, 4.6vw, 3.1rem); line-height: 1.1; font-weight: 500; letter-spacing: -.015em; margin: 1.6rem 0 .5rem; max-width: 22ch; text-wrap: balance; }
+.lead { margin: 0 0 1.8rem; color: var(--soft); font-size: 1.1rem; max-width: 62ch; }
+h2 { font-size: 1.4rem; font-weight: 600; margin: 0; }
+.note { color: var(--soft); margin: .2rem 0 1rem; max-width: 72ch; }
+section { margin-top: 3rem; scroll-margin-top: 1rem; }
+
+#look ul { list-style: none; margin: 0; padding: 0; }
+#look li { display: flex; gap: .7rem; align-items: baseline; padding: .55rem 0; max-width: 60rem; }
+#look li + li { border-top: 1px solid var(--line); }
+#look li > span:not(.mark) { flex: 1; }
+#look { background: var(--sheet); border-radius: 6px; padding: 1.1rem 1.4rem; margin-top: 0; }
+#look h2 { font-size: 1.1rem; margin-bottom: .2rem; }
+
+.mark { flex: none; width: .72em; height: .72em; display: inline-block; }
+.mark.ready { background: var(--good); border-radius: 50%; }
+.mark.part { border-radius: 50%; background: linear-gradient(90deg, var(--good) 50%, var(--track) 50%); box-shadow: inset 0 0 0 1px var(--good); }
+.mark.rest { border-radius: 50%; border: .17em solid var(--soft); }
+.mark.warn, .mark.bad { clip-path: polygon(50% 0, 100% 100%, 0 100%); background: var(--warn); }
+.mark.bad { background: var(--bad); }
+
+.day { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr) 17rem; gap: 0 2rem; align-items: end; padding: .85rem 0; border-top: 1px solid var(--line); }
+.day.axis { border: 0; padding: 0 0 .3rem; color: var(--soft); font-size: .85rem; }
+.day.axis div { display: flex; justify-content: space-between; }
+.name { font-weight: 600; font-size: 1.08rem; }
+.state { color: var(--soft); font-size: .92rem; display: flex; gap: .45rem; align-items: baseline; }
+.strip { position: relative; display: flex; gap: 2px; height: 3rem; align-items: stretch; border-bottom: 1px solid var(--soft); }
+.strip > i { flex: 1; display: flex; align-items: flex-end; }
+.strip > i::before { content: ""; width: 100%; height: var(--h); background: var(--bar); border-radius: 3px 3px 0 0; }
+.strip > i:hover { background: var(--track); }
+.strip > b { position: absolute; top: -.25rem; bottom: -.35rem; width: 2px; background: var(--tick); box-shadow: 0 0 0 1.5px var(--ground); pointer-events: none; }
+.meter { height: .5rem; background: var(--track); border-radius: 3px; overflow: hidden; margin-bottom: .35rem; }
+.meter > i { display: block; height: 100%; width: var(--w); background: var(--bar); border-radius: 0 3px 3px 0; }
+.left { font-size: .92rem; font-variant-numeric: tabular-nums; }
+.left span { color: var(--soft); display: block; }
+.key-tick { display: inline-block; width: 2px; height: .9em; background: var(--tick); vertical-align: -.1em; margin: 0 .15em; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: .5rem 1.2rem .5rem 0; vertical-align: baseline; border-top: 1px solid var(--line); }
+thead th { border-top: 0; font-weight: 500; color: var(--soft); font-size: .92rem; white-space: nowrap; }
+tbody th { font-weight: 600; }
+td small, th small { display: block; color: var(--soft); font-weight: 400; font-size: .87rem; }
+.n { text-align: right; }
+th button { border: 0; padding: 0; color: inherit; text-decoration: underline dotted; text-underline-offset: .2em; }
+th button:hover { background: none; color: var(--ink); }
+th[aria-sort] button { color: var(--ink); text-decoration: none; }
+th[aria-sort="descending"] button::after { content: " ↓"; } th[aria-sort="ascending"] button::after { content: " ↑"; }
+.nowrap { white-space: nowrap; }
+td .state { font-size: 1rem; }
+.model { max-width: 17rem; min-width: 11rem; overflow-wrap: break-word; }
+.filters { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; margin: 0 0 .8rem; }
+.filters input[type=search] { background: var(--sheet); border: 1px solid var(--soft); border-radius: 4px; padding: .35rem .6rem; width: 17rem; max-width: 100%; }
+.filters input[type=checkbox] { accent-color: var(--bar); width: 1.05rem; height: 1.05rem; vertical-align: -.15rem; }
+details { margin-top: 1rem; } summary { cursor: pointer; color: var(--link); }
+#tip { position: fixed; z-index: 2; pointer-events: none; background: var(--ink); color: var(--sheet); padding: .3rem .6rem; border-radius: 4px; font-size: .9rem; white-space: nowrap; }
+#claim { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: center; padding: .8rem 1.5rem; background: #fbb315; color: #14272e; font-size: 1.1rem; font-weight: 600; animation: flash 1.4s steps(1) infinite; }
+#claim:hover, #claim:focus-within { animation: none; }
+#claim a, #claim button { font-weight: 400; color: #14272e; border: 1px solid #14272e; border-radius: 4px; padding: .2rem .7rem; text-decoration: none; background: #fafcfc; }
+@keyframes flash { 50% { background: #ffe9b0; } }
+@media (prefers-reduced-motion: reduce) { #claim { animation: none; } }
+#fault { background: var(--bad); color: #fff; padding: .5rem 1.5rem; }
+[hidden] { display: none !important; }
+
+@media (max-width: 60rem) {
+  .day { grid-template-columns: 1fr 1fr; gap: .6rem 1.5rem; }
+  .day > .hours { grid-column: 1 / -1; order: 3; }
+  .day.axis > :not(.hours) { display: none; }
+}
+@media (max-width: 34rem) {
+  .wrap { padding: 0 1rem 3rem; }
+  .day { grid-template-columns: 1fr; }
+  #look li { flex-wrap: wrap; } #look li > span:not(.mark) { flex-basis: 80%; }
+}
+</style>
+<script>
+document.documentElement.dataset.theme = localStorage.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
+</head>
+<body>
+<div id="fault" role="alert" hidden></div>
+<div id="claim" role="alert" hidden></div>
+<div class="wrap">
+  <nav>
+    <strong>Lintello</strong>
+    <a href="#providers">Providers</a><a href="#projects">Projects</a><a href="#models">Models</a><a href="#more">More free providers</a>
+    <button id="theme" type="button"></button>
+  </nav>
+  <h1 id="head">Reading the last 24 hours</h1>
+  <p class="lead" id="lead"></p>
+  <section id="look"><h2>Needs a look</h2><ul></ul></section>
+
+  <section id="providers">
+    <h2>Providers</h2>
+    <p class="note">One bar is one hour of calls, and each row has its own scale. <span class="key-tick"></span> marks the moment an allowance started again.</p>
+    <div class="day axis"><span></span><div class="hours"><span id="from"></span><span>now</span></div><span>Free allowance used</span></div>
+    <div id="days"></div>
+    <p class="note" id="services" style="margin-top:1rem"></p>
+    <details><summary>Calls per hour as a table</summary><div class="scroll"><table id="hourly"></table></div></details>
+  </section>
+
+  <section id="projects">
+    <h2>Projects</h2>
+    <p class="note">Tasks waiting and running now, and how the last 24 hours ended.</p>
+    <div class="scroll"><table><thead><tr><th>Project</th><th class="n">Waiting</th><th class="n">Oldest waiting</th><th class="n">Running</th><th class="n">Answered</th><th class="n">Failed</th><th class="n">Expired</th><th class="n">Cancelled</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section id="models">
+    <h2>Models</h2>
+    <p class="note">Figures of the last 24 hours. The score is what the projects gave the answers, from 0 to 1.</p>
+    <div class="filters">
+      <input type="search" id="find" placeholder="Find a model or provider" aria-label="Find a model or provider">
+      <label><input type="checkbox" id="used" checked> Only models used in the last 24 hours</label>
+      <span id="count" role="status"></span>
+    </div>
+    <div class="scroll"><table><thead><tr></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section id="more">
+    <h2>More free providers</h2>
+    <p class="note">The most interesting ones come first, the ones already tried or ruled out last. They come from the public lists that Lintello reads once a day. The lists are written by others and are often out of date, so check the limits on the provider's own page. A new provider needs a key and a short entry in Lintello's settings; this page has no login, so it takes no keys.</p>
+    <div class="scroll"><table><thead><tr><th>Provider</th><th>What we think of it</th><th>What the lists say</th><th class="nowrap">Models that answered</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</div>
+<div id="tip" hidden></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s), root = document.documentElement;
+const num = n => Math.round(n).toLocaleString("en-GB"), pct = x => Math.floor(x * 100) + "%";
+const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
+const NAMES = {"google-1": "Google, first key", "google-2": "Google, second key", nvidia: "NVIDIA", openrouter: "OpenRouter", zai: "Z.ai", dlnew: "dl.new", opentyphoon: "OpenTyphoon", aethercomputee: "AetherComputee", tokenharbor: "Token Harbor", freeinference: "FreeInference", vaaya: "Vaaya", uncensoredlabs: "Uncensored Labs", malibu: "Malibu",
+  "up:loc-sru": "Library of Congress search", "up:loc-id": "Library of Congress names", "up:itunes": "iTunes", "up:viaf": "VIAF", "up:librivox": "LibriVox", "up:bookbrainz": "BookBrainz"};
+const nice = a => NAMES[a] || a.replace(/^up:/, "").replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
+let data = null, sort = ["calls", -1];
+
+// Everything goes in as text, never as markup: the lists and model names are written by others.
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.flat().filter(k => k != null));
+  return e;
+}
+const mark = kind => h("span", {className: "mark " + kind});
+const td = (v, cls = "") => h("td", {className: cls}, v);
+
+function at(s) {
+  const d = new Date(s * 1000), far = s - Date.now() / 1000, t = d.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+  if (Math.abs(far) > 6 * 86400) return d.toLocaleDateString("en-GB", {day: "numeric", month: "long"});
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  return days === 0 ? t : `${{1: "tomorrow", "-1": "yesterday"}[days] || d.toLocaleDateString("en-GB", {weekday: "long"})} ${t}`;
+}
+const span = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+const per = s => ({60: "a minute", 3600: "an hour", 86400: "a day", 2592000: "a month"})[s] || `every ${span(s)}`;
+
+function accountState(a) {
+  if (a.key_refused) return ["bad", "Key refused"];
+  if (!a.ready) return ["rest", a.next_try ? `Resting, next try ${at(a.next_try)}` : "Resting"];
+  if (a.ready < a.models) return ["part", `${a.ready} of ${a.models} models ready`];
+  return ["ready", a.models === 1 ? "Ready" : `All ${a.models} models ready`];
+}
+
+function modelState(m) {
+  const until = m.until ? at(m.until) : null;
+  if (m.state === "ready") return ["ready", "Ready"];
+  if (m.state === "probation") return ["rest", "On trial, not used yet"];
+  if (m.state === "canary_failed") return ["warn", "Failed its daily test"];
+  if (m.state === "used_up") return ["rest", until ? `Used up until ${until}` : "Used up"];
+  if (m.state !== "held") return ["rest", m.state.replace(/_/g, " ")];
+  const why = {no_quota: "Not free for our key", model_gone: "Gone at the provider", no_access: "No access with our key", auth: "Key refused"}[m.reason];
+  if (why) return [m.reason === "auth" ? "bad" : "rest", why];
+  return ["rest", `${m.reason === "429" ? "Limit reached" : "No answer"}, next try ${until}`];
+}
+
+function claim(d) {
+  const a = d.accounts.find(a => a.claim && a.claim.due), box = $("#claim");
+  box.hidden = !a;
+  if (!a || box.dataset.for === a.account + a.claim.since) return;      // the same request: keep the focus and the rhythm
+  box.dataset.for = a.account + a.claim.since;
+  const b = h("button", {type: "button"}, "I have claimed them");
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await fetch(`/api/v1/admin/claims/${encodeURIComponent(a.account)}`, {method: "POST"}); } finally { b.disabled = false; load(); }
+  };
+  box.replaceChildren(h("span", {}, `Claim today's ${a.claim.what} at ${nice(a.account)}, new since ${at(a.claim.since)}.`),
+    h("a", {href: a.claim.url, target: "_blank", rel: "noopener noreferrer"}, "Open its console"), b);
+}
+
+function look(d) {
+  const items = [];
+  if (d.problem) items.push(["bad", `Lintello is stuck: ${d.problem}. Restart the container if this stays.`]);
+  for (const a of d.accounts.filter(a => a.key_refused)) {
+    const b = h("button", {type: "button"}, "Ask again now");
+    b.onclick = async () => {
+      b.disabled = true;
+      try { await fetch(`/api/v1/admin/holds/${encodeURIComponent(a.account)}`, {method: "DELETE"}); } finally { load(); }
+    };
+    items.push(["bad", `${nice(a.account)} refuses our key, so ${plural(a.models, "model")} cannot be used. Check the key or the credit there, then ask again.`, b]);
+  }
+  const failed = {};
+  for (const f of d.failures) if (f.code !== "expired" && f.client !== "custodian")   // the custodian's are its own tests of models
+    (failed[f.client] ||= []).push(f);
+  for (const [c, fs] of Object.entries(failed))
+    items.push(["warn", `${plural(fs.reduce((s, f) => s + f.count, 0), "task")} of ${c} failed in the last 24 hours: ${fs.map(f => `${f.code.replace(/_/g, " ")} (${f.count})`).join(", ")}.`]);
+  const fresh = d.unused.filter(u => u.new).map(u => u.name);
+  if (fresh.length) items.push(["rest", h("span", {}, `New in the lists of free providers: ${fresh.join(", ")}. `, h("a", {href: "#more"}, "See what they offer"))]);
+  $("#look ul").replaceChildren(...(items.length ? items.map(([k, text, extra]) => h("li", {}, mark(k), typeof text === "string" ? h("span", {}, text) : text, extra))
+    : [h("li", {}, mark("ready"), h("span", {}, "Nothing needs you right now."))]));
+}
+
+function strip(a, now) {
+  const top = Math.max(1, ...a.hours), al = a.allowance;
+  const s = h("div", {className: "strip", role: "img", "aria-label": `${nice(a.account)}: ${plural(a.calls, "call")} in 24 hours, at most ${num(Math.max(...a.hours))} in one hour`},
+    a.hours.map((n, i) => {
+      const bar = h("i"), from = now - (24 - i) * 3600;
+      bar.style.setProperty("--h", n ? Math.max(4, n / top * 100) + "%" : "0");
+      bar.onpointermove = e => tip(e, `${at(from)} to ${at(from + 3600)}: ${plural(n, "call")}`);
+      bar.onpointerleave = () => $("#tip").hidden = true;
+      return bar;
+    }));
+  const last = al && al.resets_at ? al.resets_at - al.per_s : 0;
+  if (last > now - 86400 && last < now) {
+    const t = h("b");
+    t.style.left = `calc(${(1 - (now - last) / 86400) * 100}% - 1px)`;
+    s.append(t);
+  }
+  return s;
+}
+
+function tip(e, text) {
+  const t = $("#tip");
+  t.textContent = text; t.hidden = false;
+  t.style.left = Math.max(8, Math.min(e.clientX + 12, innerWidth - t.offsetWidth - 8)) + "px";
+  t.style.top = e.clientY - 40 + "px";
+}
+
+function allowance(al) {
+  if (!al) return h("div", {className: "left"}, "No limit published");
+  const share = Math.min(1, al.used / al.limit), m = h("div", {className: "meter"}, h("i"));
+  m.firstChild.style.setProperty("--w", share * 100 + "%");
+  const when = al.resets_at ? `starts again ${at(al.resets_at).replace(/^(\d\d:)/, "at $1")}` : al.rate ? `${num(al.rate.amount)} ${per(al.rate.per_s)}, no daily limit` : "refills all day";
+  return h("div", {className: "left"}, m, `${pct(share)}, ${num(al.used)} of ${num(al.limit)} ${al.unit} ${al.per_s > 86400 ? "this month" : ""}`, h("span", {}, when));
+}
+
+function providers(d) {
+  const main = d.accounts.filter(a => !a.service || a.calls), quiet = d.accounts.filter(a => a.service && !a.calls);
+  $("#from").textContent = at(d.at - 86400);
+  $("#days").replaceChildren(...main.map(a => {
+    const [k, text] = accountState(a);
+    return h("div", {className: "day"}, h("div", {}, h("div", {className: "name"}, nice(a.account)), h("div", {className: "state"}, mark(k), h("span", {}, text))),
+      h("div", {className: "hours"}, strip(a, d.at)), allowance(a.allowance));
+  }));
+  $("#services").textContent = quiet.length ? `Not used in the last 24 hours: ${quiet.map(a => nice(a.account)).join(", ")}.` : "";
+  $("#hourly").replaceChildren(h("thead", {}, h("tr", {}, h("th", {}, "Hour from"), main.map(a => h("th", {className: "n"}, nice(a.account))))),
+    h("tbody", {}, Array.from({length: 24}, (_, i) => 23 - i).map(i => h("tr", {}, td(at(d.at - (24 - i) * 3600), "nowrap"), main.map(a => td(num(a.hours[i]), "n"))))));
+}
+
+function projects(d) {
+  $("#projects tbody").replaceChildren(...d.clients.map(c => h("tr", {}, h("th", {scope: "row"}, c.client), td(num(c.queued), "n"),
+    td(c.oldest_s == null ? "" : span(c.oldest_s), "n"), ...["running", "done", "failed", "expired", "cancelled"].map(k => td(num(c[k]), "n")))));
+}
+
+const TIER = ["lite", "medium", "large"];
+const keys = m => m.on.map(o => nice(o.account));
+const COLUMNS = [["Model", m => m.model], ["Provider", m => keys(m)[0]], ["Class", m => TIER.indexOf(m.tier)], ["Calls", m => m.calls, "calls"],
+  ["Answered", m => m.calls ? m.answered / m.calls : null, "share"], ["Average time", m => m.seconds, "seconds"], ["Score", m => m.score, "score"], ["State", m => modelState(m.on[0])[1]]];
+
+function models(d) {
+  const find = $("#find").value.trim().toLowerCase(), by = COLUMNS.find(c => (c[2] || c[0]) === sort[0])[1];
+  const rows = d.models.filter(m => (m.calls || !$("#used").checked) && `${m.model} ${keys(m)}`.toLowerCase().includes(find));
+  rows.sort((a, b) => {
+    const x = by(a), y = by(b);
+    return x == null || y == null ? (x == null) - (y == null) : (x < y ? -1 : x > y ? 1 : 0) * sort[1];
+  });
+  $("#models thead tr").replaceChildren(...COLUMNS.map(([label, , key]) => {
+    const id = key || label, b = h("button", {type: "button"}, label), th = h("th", {className: key ? "n" : ""}, b);
+    if (sort[0] === id) th.setAttribute("aria-sort", sort[1] < 0 ? "descending" : "ascending");
+    b.onclick = () => { sort = [id, sort[0] === id ? -sort[1] : key ? -1 : 1]; models(data); $(`#models thead th:nth-child(${COLUMNS.findIndex(c => c[0] === label) + 1}) button`).focus(); };
+    return th;
+  }));
+  $("#models tbody").replaceChildren(...rows.map(m => {
+    return h("tr", {}, h("th", {scope: "row", className: "model"}, m.model, h("small", {}, `${m.context >= 1e6 ? (m.context / 1e6).toFixed(0) + "M" : Math.round(m.context / 1000) + "K"} tokens${m.images ? ", reads images" : ""}`)),
+      h("td", {className: "nowrap"}, keys(m).map(k => h("div", {}, k))), td(m.tier), td(num(m.calls), "n"), td(m.calls ? pct(m.answered / m.calls) : "", "n"),
+      td(m.seconds == null ? "" : m.seconds.toFixed(m.seconds < 10 ? 1 : 0) + " s", "n"), td(m.score == null ? "" : m.score.toFixed(2), "n"),
+      h("td", {}, m.on.map(modelState).map(([k, text]) => h("div", {className: "state nowrap"}, mark(k), h("span", {}, text)))));
+  }));
+  $("#count").textContent = rows.length ? plural(rows.length, "model") : "No model matches. Clear the search or untick the box.";
+}
+
+const plain = s => s.replace(/\s*\(https?:[^)]*\)/g, "").replace(/`/g, "");
+function more(d) {
+  $("#more tbody").replaceChildren(...d.unused.map(u => h("tr", {},
+    h("th", {scope: "row"}, h("a", {href: u.url, target: "_blank", rel: "noopener noreferrer"}, u.name), u.new || u.no_key ? h("small", {}, [u.new && "New in the lists", u.no_key && "Works without a key"].filter(Boolean).join(", ")) : null),
+    h("td", {}, u.verdict === "wanted" ? h("strong", {}, "Worth a key. ") : null, u.why || "Not looked at yet."),
+    h("td", {}, plain(u.limits), u.models ? h("small", {}, plain(u.models)) : null), td(!u.answered || u.answered.endsWith(" 0") ? "Not tested" : u.answered, "nowrap"))));
+}
+
+function draw(d) {
+  data = d;
+  const sum = (xs, k) => xs.reduce((s, x) => s + x[k], 0), llm = d.accounts.filter(a => !a.service), waiting = sum(d.clients, "queued");
+  $("#head").textContent = `${plural(sum(d.accounts, "calls"), "call")} in the last 24 hours`;
+  $("#lead").textContent = `${llm.filter(a => a.ready).length} of ${llm.length} model providers can take work now. ${waiting ? plural(waiting, "task") + (waiting === 1 ? " is" : " are") + " waiting" : "No task is waiting"} and ${num(sum(d.clients, "running"))} running. Updated ${at(d.at)}.`;
+  claim(d); look(d); providers(d); projects(d); models(d); more(d);
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/v1/overview");
+    if (!r.ok) throw new Error(`Lintello answered with error ${r.status}`);
+    draw(await r.json());
+    $("#fault").hidden = true;
+  } catch (e) {
+    $("#fault").textContent = `No fresh figures: ${e instanceof TypeError ? "Lintello does not answer" : e.message}.${data ? ` What you see is from ${at(data.at)}.` : ""} The page tries again every minute.`;
+    $("#fault").hidden = false;
+  }
+}
+
+const label = () => $("#theme").textContent = root.dataset.theme === "dark" ? "Light mode" : "Dark mode";
+$("#theme").onclick = () => { root.dataset.theme = localStorage.theme = root.dataset.theme === "dark" ? "light" : "dark"; label(); };
+$("#find").oninput = $("#used").onchange = () => data && models(data);
+label();
+load();
+setInterval(() => document.hidden || load(), 60000);
+document.addEventListener("visibilitychange", () => document.hidden || load());
+</script>
+</body>
+</html>

@@ -1,0 +1,2974 @@
+{
+ "_comment": "Routable models. Limits are a list of rules; modes: rolling (sliding window, refills continuously), fixed (calendar window that resets at reset.at in reset.tz), interval (one request per every_s seconds). Facts (context, modalities) come from intello.discover; tier, limits and request_defaults are curated. limits_source=declared means unverified: provider headers overwrite them at runtime. 'json' is delivered by Intello itself (schema validation + one retry) for every text model, so it is added at load time. 'upstreams' are plain HTTP APIs behind the same quota gate (tasks with an 'upstream' field).",
+ "defaults": {
+  "idle_pressure_threshold": 0.48,
+  "interactive_reserve": 0.16,
+  "unknown_limit": {
+   "unit": "requests",
+   "amount": 100,
+   "mode": "rolling",
+   "per": "day"
+  }
+ },
+ "providers": {
+  "groq": {
+   "base_url": "https://api.groq.com/openai/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "declared: API inputs are not used for training; verify against current terms"
+   }
+  },
+  "google": {
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "declared: content sent on the unpaid Gemini API quota may be used to improve Google products"
+   }
+  },
+  "mistral": {
+   "base_url": "https://api.mistral.ai/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
+  },
+  "cohere": {
+   "base_url": "https://api.cohere.ai/compatibility/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
+  },
+  "cloudflare": {
+   "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
+  },
+  "openrouter": {
+   "base_url": "https://openrouter.ai/api/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   },
+   "request_defaults": {
+    "reasoning": {
+     "max_tokens": 1000
+    }
+   }
+  },
+  "nvidia": {
+   "base_url": "https://integrate.api.nvidia.com/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
+  },
+  "kilo": {
+   "base_url": "https://ai-gateway.kilo.ai/api/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "its model list says mayTrainOnYourPrompts"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "munito": {
+   "base_url": "https://api.munito.ai/inference/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "agnes": {
+   "base_url": "https://apihub.agnes-ai.com/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "privacy policy: free API inputs may be used to improve their models"
+   }
+  },
+  "zai": {
+   "base_url": "https://api.z.ai/api/paas/v4",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   },
+   "request_defaults": {
+    "thinking": {
+     "type": "disabled"
+    }
+   }
+  },
+  "merkium": {
+   "base_url": "https://chat.merkium.nl/api/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown"
+   }
+  },
+  "dlnew": {
+   "base_url": "https://api.dl.new/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "its limits page: prompts and completions are not stored"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "opentyphoon": {
+   "base_url": "https://api.opentyphoon.ai/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "terms: inputs may be used to improve their models"
+   }
+  },
+  "aethercomputee": {
+   "base_url": "https://api.aethercomputee.com/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown",
+    "retention": "30 days in its console; it says it does not train on inputs, but cannot answer for the third parties that run the models"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "tokenharbor": {
+   "base_url": "https://tokenharbor.ai/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "free models only: kept and read by its staff and tools, and its suppliers may train on it"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "kado": {
+   "base_url": "https://api.kado.so/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "its privacy policy; paid for by advertising, which it may match to a conversation"
+   },
+   "request_defaults": {
+    "safety_identifier": "lintello"
+   }
+  },
+  "requesty": {
+   "base_url": "https://router.requesty.ai/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "30 days at NVIDIA, which runs the free Nemotron models"
+   },
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "freeinference": {
+   "base_url": "https://freeinference.org/v1",
+   "data_policy": {
+    "trains_on_inputs": true,
+    "retention": "terms of 2026-12-07: a research service at Harvard; prompts and answers are logged, and anonymised data may be published"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "vaaya": {
+   "base_url": "https://vaaya.ai/api/llm/v1",
+   "data_policy": {
+    "trains_on_inputs": false,
+    "retention": "its pages, 2026-12-30: prompts are never used to train and DeepInfra, which runs the free models, does not keep them; it keeps token counts and a short prefix of the first message without personal data"
+   }
+  },
+  "uncensoredlabs": {
+   "base_url": "https://uncensoredlabs.dev/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown",
+    "retention": "its privacy policy: the gateway does not store prompts or answers; it does not say who runs the models"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "malibu": {
+   "base_url": "https://api.malibu.tech/v1",
+   "data_policy": {
+    "trains_on_inputs": "unknown",
+    "retention": "its terms: routed models go to outside hosts with their own retention"
+   },
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  }
+ },
+ "accounts": {
+  "groq": {
+   "provider": "groq",
+   "key_env": [
+    "GROQ_API_KEY"
+   ],
+   "limits": [],
+   "limits_source": "declared"
+  },
+  "google-1": {
+   "provider": "google",
+   "key_env": [
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY"
+   ],
+   "limits": [],
+   "limits_source": "declared"
+  },
+  "google-2": {
+   "provider": "google",
+   "key_env": [
+    "GOOGLE_API_KEY_2"
+   ],
+   "limits": [],
+   "limits_source": "declared"
+  },
+  "mistral": {
+   "provider": "mistral",
+   "key_env": [
+    "MISTRAL_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 30,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 500000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared"
+  },
+  "cohere": {
+   "provider": "cohere",
+   "key_env": [
+    "COHERE_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "month",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "declared"
+  },
+  "cloudflare": {
+   "provider": "cloudflare",
+   "key_env": [
+    "CLOUDFLARE_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "credits",
+     "amount": 9800,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "Cloudflare documentation, read 2026-12-25: 10,000 neurons a day are free, more is billed on a paid plan",
+   "credits_per_m_tokens": {
+    "@cf/openai/gpt-oss-20b": [
+     18182,
+     27273
+    ],
+    "@cf/openai/gpt-oss-120b": [
+     31818,
+     68182
+    ],
+    "@cf/ibm-granite/granite-4.0-h-micro": [
+     1542,
+     10158
+    ],
+    "@cf/qwen/qwen3.8-27b": [
+     40909,
+     290909
+    ],
+    "@cf/google/gemma-4-26b-a4b-it": [
+     9091,
+     27273
+    ],
+    "@cf/meta/llama-4-scout-17b-16e-instruct": [
+     24545,
+     77273
+    ],
+    "@cf/mistralai/mistral-small-3.1-24b-instruct": [
+     31876,
+     50488
+    ],
+    "@cf/zai-org/glm-4.7-flash": [
+     5500,
+     36400
+    ],
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast": [
+     26668,
+     204805
+    ],
+    "@cf/qwen/qwen2.5-coder-32b-instruct": [
+     60000,
+     90909
+    ],
+    "@cf/aisingapore/gemma-sea-lion-v4-27b-it": [
+     31876,
+     50488
+    ],
+    "@cf/daily-co/phonellm-mini-alpha-2": [
+     5455,
+     21818
+    ]
+   }
+  },
+  "openrouter": {
+   "provider": "openrouter",
+   "key_env": [
+    "OPENROUTER_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "OpenRouter FAQ, read 2026-12-25: 1000 free-model requests a day once 10 credits were bought (50 otherwise); GET /credits says 10 were bought"
+  },
+  "nvidia": {
+   "provider": "nvidia",
+   "key_env": [
+    "NVIDIA_API_KEY",
+    "NVIDIA_API_KEY_2"
+   ],
+   "max_concurrency": 22,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 39,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "NVIDIA staff on its forum, read 2026-12-25: no credits any more, 40 requests a minute on personal accounts, no daily limit stated; 39 a minute is our own ceiling, counted from the start of a call (at 36: no refusal of the main model in 43 minutes at 31 a minute, 2026-12-28)"
+  },
+  "kilo": {
+   "provider": "kilo",
+   "key_env": [],
+   "key_optional": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 110,
+     "mode": "rolling",
+     "per": "hour"
+    }
+   ],
+   "limits_source": "measured 2026-12-25: PROMOTION_MODEL_LIMIT_REACHED after 121 calls in an hour, per IP address and for all models together (the documentation says 200); 110 leaves a margin"
+  },
+  "munito": {
+   "provider": "munito",
+   "key_env": [
+    "MUNITO_API_KEY"
+   ],
+   "max_concurrency": 3,
+   "limits": [],
+   "limits_source": "per model, docs.munito.ai/rate-limits, read 2026-12-26: free tier at low priority (503 when full); without credit on the account nothing is billed, a used-up day answers 429"
+  },
+  "agnes": {
+   "provider": "agnes",
+   "key_env": [
+    "AGNES_API_KEY"
+   ],
+   "max_concurrency": 4,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "their documentation, 2026-12-29: free users 20 a minute. No daily limit stated, but the same day, after about 1,000 calls: \"You have used up today's text quota and are now limited to 1 request every 5 minutes\"; it was open again right after 00:00 UTC on 2026-12-30. Only agnes-3.0-flash is free, as a trial price that may end; the other models are billed to a balance"
+  },
+  "zai": {
+   "provider": "zai",
+   "key_env": [
+    "ZAI_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [],
+   "limits_source": "per model, measured 2026-12-29: Z.ai states none for its free Flash models. 1302 = too many at once, 1305 = overloaded, both as a 429 without a time"
+  },
+  "merkium": {
+   "provider": "merkium",
+   "key_env": [
+    "MERKIUM_API_KEY"
+   ],
+   "max_concurrency": 3,
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2.5
+    }
+   ],
+   "limits_source": "their documentation, 2026-12-29: one call every 2 seconds per key, no daily limit; Ceres is paid"
+  },
+  "dlnew": {
+   "provider": "dlnew",
+   "key_env": [
+    "DLNEW_API_KEY"
+   ],
+   "limits": [
+    {
+     "unit": "tokens",
+     "amount": 90000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "terms and /v1/usage, 2026-12-29: the free '10M tokens a week' assume 95.5% cached input; not cached that is 641,000 a week (Monday 00:00 UTC), here a seventh of it each day. A spent week pauses, nothing is billed"
+  },
+  "opentyphoon": {
+   "provider": "opentyphoon",
+   "key_env": [
+    "OPENTYPHOON_API_KEY"
+   ],
+   "max_concurrency": 6,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "their documentation: 5 a second, 200 a minute, no daily limit. Measured 2026-12-29: 13 answers a minute with 10 calls at once, 20 to 95 s each, and HTTP 429 now and then far below the stated rate"
+  },
+  "aethercomputee": {
+   "provider": "aethercomputee",
+   "key_env": [
+    "AETHERCOMPUTEE_API_KEY"
+   ],
+   "max_concurrency": 3,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 4,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1600000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "18:30",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "their site, 2026-12-29: 5 a minute for all models together (confirmed by a refusal; here 4), 5M tokens a day claimed by hand in the console after midnight in India, 50M a month: here a thirtieth of that a day. Often saturated. It bans accounts for roleplay and took a passage of a novel for it: the clients that send fiction exclude it by policy (brainycat, amzreader, custodian)",
+   "claim": {
+    "url": "https://www.aethercomputee.com/?view=console",
+    "what": "5M free tokens"
+   }
+  },
+  "tokenharbor": {
+   "provider": "tokenharbor",
+   "key_env": [
+    "TOKENHARBOR_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 15,
+     "mode": "rolling",
+     "per": "hour"
+    },
+    {
+     "unit": "credits",
+     "amount": 107,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "17:30",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "credits_per_m_tokens": {
+    "deepseek-v4.1-flash:free": [
+     182,
+     727
+    ]
+   },
+   "limits_source": "its documentation: 60 requests a minute, 1,800 an hour, and an allowance by value for each 7 days (from Tuesday 17:29 UTC). Measured 2026-12-29 with /api/cli/free-tier: 60 calls worth $0.025 used 3%, so about $0.80 a week; here a seventh of $0.75 a day. One credit is a thousandth of a dollar at list price, averaged over peak and off-peak hours. A spent allowance refuses calls, ':free' models are never billed. After 115 calls within an hour it paused the model for our account, so here 15 an hour"
+  },
+  "kado": {
+   "provider": "kado",
+   "key_env": [
+    "KADO_API_KEY"
+   ],
+   "max_concurrency": 4,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "tokens",
+     "amount": 2000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 60,
+     "mode": "rolling",
+     "per": "hour"
+    }
+   ],
+   "limits_source": "its documentation, 2026-12-29: 1,000 requests or 2M tokens a day per person, 60 a minute, 5 at once. We are one person, so one safety_identifier for all projects. 60 an hour spreads them over the day. No advert in the answers to four texts about shopping and travel"
+  },
+  "requesty": {
+   "provider": "requesty",
+   "key_env": [
+    "REQUESTY_API_KEY"
+   ],
+   "max_concurrency": 1,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "its documentation, 2026-12-30: 200 requests a day and 20 a minute over all free models without a balance; the hour of the reset is assumed. Measured: one request at a time, and about half are refused at once when NVIDIA is busy. The balance is 0 and the key's monthly limit is 0, so nothing can be billed"
+  },
+  "freeinference": {
+   "provider": "freeinference",
+   "key_env": [
+    "FREEINFERENCE_API_KEY"
+   ],
+   "max_concurrency": 1,
+   "limits": [
+    {
+     "unit": "credits",
+     "amount": 7900,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "credits_per_m_tokens": {
+    "glm-5.3-flash": [
+     300,
+     1000
+    ]
+   },
+   "limits_source": "every answer states it (usage.quota), 2026-12-30: $8.00 a day at list price, reset at 00:00 UTC; one credit is a thousandth of a dollar. One request at a time (a second one gets a 429). Nothing is billed. Its terms allow it to limit heavy automated use. deepseek-v4-flash, qwen4-35b-a3b and qwen3.6-35b share the budget and the one slot, and scored lower on our own work, so they are left out"
+  },
+  "vaaya": {
+   "provider": "vaaya",
+   "key_env": [
+    "VAAYA_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "tokens",
+     "amount": 195000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "18:30",
+      "tz": "UTC"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 25,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "its terms, 2026-12-30: 200,000 tokens a day (the header x-vaaya-free-tokens-left agrees) and 30 requests a minute, reset at midnight in India. After that free calls are refused; going on with credit is off unless the owner turns it on. Only the ':free' models. gpt-oss-120b:free took 24 s a call and was busy twice in seven, so it is left out"
+  },
+  "uncensoredlabs": {
+   "provider": "uncensoredlabs",
+   "key_env": [
+    "UNCENSOREDLABS_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 9,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "its headers and model list, 2026-12-30: 10 a minute and 2 at once, no daily limit stated, 'limited time'. Only ids ending in ':free' cost nothing (they are not in GET /v1/models); the others would use the $0.10 trial credit. qwen4-35b-a3b-abliterated:free was busy in all of 28 tries, mistral-5-nano-abliterated:free took 45 s and was cut off in 3 of 7"
+  },
+  "malibu": {
+   "provider": "malibu",
+   "key_env": [
+    "MALIBU_API_KEY"
+   ],
+   "max_concurrency": 2,
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     },
+     "amount": 25
+    }
+   ],
+   "limits_source": "its documentation, 2026-12-30: 25 calls a day over all '-free' models without a deposit, then 429; never billed, and the balance is 0. The other allowance, 1M tokens a day of glm-5.3-flash-uncensored on volunteers' Macs, is left out: busy, it did not finish 7 tasks in 25 minutes. Its x-ratelimit-remaining-requests header counts simultaneous calls (2)",
+   "ignore_headers": true
+  }
+ },
+ "models": {
+  "gpt-oss-120b@groq": {
+   "provider": "groq",
+   "model": "openai/gpt-oss-120b",
+   "tier": "large",
+   "accounts": [
+    "groq"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "rolling",
+     "per": "day"
+    },
+    {
+     "unit": "tokens",
+     "amount": 8000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gpt-oss-20b@groq": {
+   "provider": "groq",
+   "model": "openai/gpt-oss-20b",
+   "tier": "medium",
+   "accounts": [
+    "groq"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "rolling",
+     "per": "day"
+    },
+    {
+     "unit": "tokens",
+     "amount": 8000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen3.8-27b@groq": {
+   "provider": "groq",
+   "model": "qwen/qwen3.8-27b",
+   "tier": "medium",
+   "accounts": [
+    "groq"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 16384,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 100,
+     "mode": "rolling",
+     "per": "day"
+    },
+    {
+     "unit": "tokens",
+     "amount": 8000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "request_defaults": {
+    "reasoning_effort": "none"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.1-flash-lite": {
+   "provider": "google",
+   "model": "gemini-3.1-flash-lite",
+   "tier": "lite",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 500,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 15,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.5-flash": {
+   "provider": "google",
+   "model": "gemini-3.5-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "gemini-2.5-flash": {
+   "provider": "google",
+   "model": "gemini-2.5-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "quota_of": "gemini-3.5-flash-lite",
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 500,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemma-4-31b-it@google": {
+   "provider": "google",
+   "model": "gemma-4-31b-it",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 262144,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 250,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "gemini-3.1-pro": {
+   "provider": "google",
+   "model": "gemini-3.1-pro-preview",
+   "tier": "large",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 50,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 5,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "declared",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "ministral-8b": {
+   "provider": "mistral",
+   "model": "ministral-8b-latest",
+   "tier": "lite",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mistral-small": {
+   "provider": "mistral",
+   "model": "mistral-small-latest",
+   "tier": "medium",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "codestral": {
+   "provider": "mistral",
+   "model": "codestral-latest",
+   "tier": "medium",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 256000,
+   "features": [
+    "code",
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mistral-medium": {
+   "provider": "mistral",
+   "model": "mistral-medium-latest",
+   "tier": "large",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "magistral-medium": {
+   "provider": "mistral",
+   "model": "magistral-medium-latest",
+   "tier": "large",
+   "accounts": [
+    "mistral"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-r7b": {
+   "provider": "cohere",
+   "model": "command-r7b-12-2024",
+   "tier": "lite",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 132000,
+   "features": [
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-a-vision": {
+   "provider": "cohere",
+   "model": "command-a-vision-07-2025",
+   "tier": "medium",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 128000,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "command-a": {
+   "provider": "cohere",
+   "model": "command-a-03-2025",
+   "tier": "large",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 288000,
+   "features": [
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "command-a-reasoning": {
+   "provider": "cohere",
+   "model": "command-a-reasoning-08-2025",
+   "tier": "large",
+   "accounts": [
+    "cohere"
+   ],
+   "context_window": 288768,
+   "features": [
+    "reasoning",
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "granite-4.0-h-micro@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/ibm-granite/granite-4.0-h-micro",
+   "tier": "lite",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 131000,
+   "features": [
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gpt-oss-20b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/openai/gpt-oss-20b",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 128000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gpt-oss-120b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/openai/gpt-oss-120b",
+   "tier": "large",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 128000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen3.8-27b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/qwen/qwen3.8-27b",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemma-4-26b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/google/gemma-4-26b-a4b-it",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 256000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   }
+  },
+  "llama-4-scout@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 131000,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mistral-small-3.1@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 128000,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "glm-4.7-flash@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 131072,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "json_mode": true
+  },
+  "llama-3.3-70b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+   "tier": "large",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 24000,
+   "features": [
+    "text",
+    "tools"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "qwen2.5-coder-32b@cf": {
+   "provider": "cloudflare",
+   "model": "@cf/qwen/qwen2.5-coder-32b-instruct",
+   "tier": "medium",
+   "accounts": [
+    "cloudflare"
+   ],
+   "context_window": 32768,
+   "features": [
+    "code",
+    "text"
+   ],
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "lfm-3-1.7b@or": {
+   "provider": "openrouter",
+   "model": "liquid/lfm-3-1.7b:free",
+   "tier": "lite",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 262144,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 8192,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemma-4-31b-it@or": {
+   "provider": "openrouter",
+   "model": "google/gemma-4-31b-it:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 262144,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "intellect-4@or": {
+   "provider": "openrouter",
+   "model": "prime-intellect/intellect-4:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "particle-1@or": {
+   "provider": "openrouter",
+   "model": "particle-ai/particle-1:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 943718,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "glm-5.3@or": {
+   "provider": "openrouter",
+   "model": "z-ai/glm-5.3:free",
+   "tier": "large",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 943718,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3-ultra@or": {
+   "provider": "openrouter",
+   "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+   "tier": "large",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3.5-super-vl@or": {
+   "provider": "openrouter",
+   "model": "nvidia/nemotron-3.5-super-vl:free",
+   "tier": "large",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3.5-lightning@or": {
+   "provider": "openrouter",
+   "model": "nvidia/nemotron-3.5-lightning:free",
+   "tier": "medium",
+   "accounts": [
+    "openrouter"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning": {
+     "enabled": false
+    }
+   }
+  },
+  "gemini-3.5-flash-lite": {
+   "provider": "google",
+   "model": "gemini-3.5-flash-lite",
+   "tier": "lite",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 500,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-3.6-flash": {
+   "provider": "google",
+   "model": "gemini-3.6-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "gemini-3.7-flash": {
+   "provider": "google",
+   "model": "gemini-3.7-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "gemini-3.8-flash": {
+   "provider": "google",
+   "model": "gemini-3.8-flash",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "assumed",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   }
+  },
+  "gemini-4-hydrogen": {
+   "provider": "google",
+   "model": "gemini-4-hydrogen",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 5,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "20 a day stated in Google's 429 on 2026-12-25",
+   "probation": true,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "gemini-helium": {
+   "provider": "google",
+   "model": "gemini-helium",
+   "tier": "medium",
+   "accounts": [
+    "google-1",
+    "google-2"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 5,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 250000,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "20 a day stated in Google's 429 on 2026-12-26; low effort because at its default 11 of 12 answers were empty",
+   "probation": true,
+   "request_defaults": {
+    "reasoning_effort": "low"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "nemotron-3.5-super-vl@nv": {
+   "provider": "nvidia",
+   "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+   "tier": "large",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_budget": 1000
+   },
+   "json_mode": true
+  },
+  "nemotron-3.5-lightning@nv": {
+   "provider": "nvidia",
+   "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_budget": 1000
+   },
+   "json_mode": true
+  },
+  "nemotron-3-nano-omni@nv": {
+   "provider": "nvidia",
+   "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 256000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_budget": 300
+   },
+   "json_mode": true
+  },
+  "qwen4-35b-a3b@nv": {
+   "provider": "nvidia",
+   "model": "qwen/qwen4-35b-a3b",
+   "tier": "medium",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 262144,
+   "features": [
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   },
+   "json_mode": true
+  },
+  "laguna-xs-2.1@nv": {
+   "provider": "nvidia",
+   "model": "poolside/laguna-xs-2.1",
+   "tier": "lite",
+   "accounts": [
+    "nvidia"
+   ],
+   "context_window": 131072,
+   "features": [
+    "code",
+    "text"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "beam-1.0@kilo": {
+   "provider": "kilo",
+   "model": "reflection/beam-contributor",
+   "tier": "medium",
+   "accounts": [
+    "kilo"
+   ],
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "context_window": 1048576
+  },
+  "solar-mini-4.5@kilo": {
+   "provider": "kilo",
+   "model": "upstage/solar-mini-4-5-free",
+   "tier": "medium",
+   "accounts": [
+    "kilo"
+   ],
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 131072,
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "context_window": 524288,
+   "request_defaults": {
+    "reasoning_effort": "none"
+   }
+  },
+  "deepseek-v4.1-flash-1214@munito": {
+   "provider": "munito",
+   "model": "deepseek-ai/deepseek-v4.1-flash-1214",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 2,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 252000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash-1017@munito": {
+   "provider": "munito",
+   "model": "deepseek-ai/deepseek-v4.1-flash-1017",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 460000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2027-01-05"
+  },
+  "glm-5.3-flash@munito": {
+   "provider": "munito",
+   "model": "zai-org/glm-5.3-flash",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 10,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 165000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 1000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2026-12-29"
+  },
+  "inkling-2-mini@munito": {
+   "provider": "munito",
+   "model": "thinkingmachines/inkling-2-mini",
+   "tier": "medium",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 256000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 15,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 127500,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 4000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "request_defaults": {
+    "reasoning_effort": "minimal"
+   },
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2027-01-05"
+  },
+  "gemma-4-12b@munito": {
+   "provider": "munito",
+   "model": "google/gemma-4-12b",
+   "tier": "lite",
+   "accounts": [
+    "munito"
+   ],
+   "context_window": 32768,
+   "features": [
+    "json",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 8192,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 20,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 46000,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "tokens",
+     "amount": 4000000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26",
+   "probation": true,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "until": "2027-01-05"
+  },
+  "agnes-3.0-flash": {
+   "provider": "agnes",
+   "model": "agnes-3.0-flash",
+   "tier": "lite",
+   "accounts": [
+    "agnes"
+   ],
+   "context_window": 524288,
+   "features": [
+    "json",
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "glm-4.7-flash@zai": {
+   "provider": "zai",
+   "model": "glm-4.7-flash",
+   "tier": "medium",
+   "accounts": [
+    "zai"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 40,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "measured",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "glm-4.5-flash@zai": {
+   "provider": "zai",
+   "model": "glm-4.5-flash",
+   "tier": "lite",
+   "accounts": [
+    "zai"
+   ],
+   "context_window": 128000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 25,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "measured",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "charon-1.2@merkium": {
+   "provider": "merkium",
+   "model": "charon-1.2",
+   "tier": "lite",
+   "accounts": [
+    "merkium"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "neptune-1.1@merkium": {
+   "provider": "merkium",
+   "model": "neptune-1.1",
+   "tier": "lite",
+   "accounts": [
+    "merkium"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash-1214@dlnew": {
+   "provider": "dlnew",
+   "model": "deepseek/deepseek-v4.1-flash-1214",
+   "tier": "medium",
+   "accounts": [
+    "dlnew"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "typhoon-v2.5-30b@opentyphoon": {
+   "provider": "opentyphoon",
+   "model": "typhoon-v2.5-30b-a3b-instruct",
+   "tier": "lite",
+   "accounts": [
+    "opentyphoon"
+   ],
+   "context_window": 131072,
+   "features": [
+    "json",
+    "text"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "glm-5.4@aether": {
+   "provider": "aethercomputee",
+   "model": "glm-5.4",
+   "tier": "large",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [
+    {
+     "unit": "tokens",
+     "amount": 200000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "18:30",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "their console, 2026-12-29: 200K a day of the heavy models after the Telegram check (2.5M after a $1 payment)",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash@aether": {
+   "provider": "aethercomputee",
+   "model": "deepseek-v4.1-flash",
+   "tier": "medium",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "mimo-2.6-flash@aether": {
+   "provider": "aethercomputee",
+   "model": "mimo-2.6-flash",
+   "tier": "lite",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "glm-5.3-flash@aether": {
+   "provider": "aethercomputee",
+   "model": "glm-5.3-flash",
+   "tier": "medium",
+   "accounts": [
+    "aethercomputee"
+   ],
+   "context_window": 200000,
+   "features": [
+    "json",
+    "reasoning",
+    "text"
+   ],
+   "max_output_tokens": 128000,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "deepseek-v4.1-flash@tokenharbor": {
+   "provider": "tokenharbor",
+   "model": "deepseek-v4.1-flash:free",
+   "tier": "medium",
+   "accounts": [
+    "tokenharbor"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 65536,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "kado@kado": {
+   "provider": "kado",
+   "model": "kado",
+   "tier": "medium",
+   "accounts": [
+    "kado"
+   ],
+   "context_window": 131072,
+   "features": [
+    "json",
+    "text",
+    "vision"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "nemotron-3-ultra@requesty": {
+   "provider": "requesty",
+   "model": "nvidia/nemotron-3-ultra-550b-a55b",
+   "tier": "large",
+   "accounts": [
+    "requesty"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 65536,
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "probation": true
+  },
+  "glm-5.3-flash@freeinference": {
+   "provider": "freeinference",
+   "model": "glm-5.3-flash",
+   "tier": "medium",
+   "accounts": [
+    "freeinference"
+   ],
+   "context_window": 1000000,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 131072,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "deepseek-v4.1-flash@vaaya": {
+   "provider": "vaaya",
+   "model": "deepseek/deepseek-v4.1-flash:free",
+   "tier": "medium",
+   "accounts": [
+    "vaaya"
+   ],
+   "context_window": 1048576,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 16384,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  },
+  "muse-glimmer-1.5@uncensoredlabs": {
+   "provider": "uncensoredlabs",
+   "model": "muse-glimmer-1.5-abliterated:free",
+   "tier": "medium",
+   "accounts": [
+    "uncensoredlabs"
+   ],
+   "context_window": 262144,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools",
+    "vision"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0,
+   "json_mode": true
+  },
+  "gpt-6-luna@malibu": {
+   "provider": "malibu",
+   "model": "gpt-6-luna-free",
+   "tier": "large",
+   "accounts": [
+    "malibu"
+   ],
+   "context_window": 131072,
+   "features": [
+    "json",
+    "reasoning",
+    "text",
+    "tools"
+   ],
+   "max_output_tokens": 32768,
+   "probation": true,
+   "limits": [],
+   "limits_source": "account",
+   "cost_per_1k_input": 0,
+   "cost_per_1k_output": 0
+  }
+ },
+ "upstreams": {
+  "google-books": {
+   "base_url": "https://www.googleapis.com",
+   "path_prefix": "/books/v1/",
+   "auth": {
+    "in": "query",
+    "name": "key",
+    "env": [
+     "GOOGLE_BOOKS_API_KEY",
+     "BRAINYCAT_GOOGLE_BOOKS_API_KEY"
+    ]
+   },
+   "key_required": true,
+   "max_concurrency": 2,
+   "limits_source": "declared",
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "per": "day",
+     "mode": "fixed",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    },
+    {
+     "unit": "requests",
+     "amount": 100,
+     "per": "minute",
+     "mode": "rolling"
+    }
+   ],
+   "note": "Needs a Books API key (BRAINYCAT_GOOGLE_BOOKS_API_KEY / GOOGLE_BOOKS_API_KEY) from a project with the Books API enabled; the keyless shared quota is exhausted (HTTP 429) and the Google AI keys do not have Books enabled.",
+   "cache_ttl_s": 604800
+  },
+  "open-library": {
+   "base_url": "https://openlibrary.org",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "search, ISBN, works, authors"
+  },
+  "open-library-covers": {
+   "base_url": "https://covers.openlibrary.org",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "redirect_hosts": [
+    "archive.org"
+   ],
+   "headers": {
+    "Accept": "image/*"
+   },
+   "note": "cover images: binary, see content_url"
+  },
+  "loc-sru": {
+   "base_url": "http://lx2.loc.gov:210",
+   "path_prefix": "/LCDB",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "headers": {
+    "Accept": "application/xml"
+   },
+   "note": "Library of Congress SRU, XML"
+  },
+  "loc-id": {
+   "base_url": "https://id.loc.gov",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "Library of Congress identifiers; append .json to the path of a record"
+  },
+  "wikidata": {
+   "base_url": "https://query.wikidata.org",
+   "path_prefix": "/sparql",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1
+    }
+   ],
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "cache_ttl_s": 86400,
+   "headers": {
+    "Accept": "application/sparql-results+json"
+   },
+   "note": "SPARQL; long queries: POST with request.form.query"
+  },
+  "gutendex": {
+   "base_url": "https://gutendex.com",
+   "path_prefix": "/books",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "Project Gutenberg catalogue; slow, sometimes unreachable",
+   "timeout_s": 90
+  },
+  "itunes": {
+   "base_url": "https://itunes.apple.com",
+   "path_prefix": "/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 3
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "Search and lookup. Apple documents about 20 calls a minute"
+  },
+  "hardcover": {
+   "base_url": "https://api.hardcover.app",
+   "path_prefix": "/v1/graphql",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval used by the client",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1
+    }
+   ],
+   "methods": [
+    "POST"
+   ],
+   "graphql_read_only": true,
+   "key_required": true,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Bearer ",
+    "env": [
+     "HARDCOVER_API_KEY"
+    ]
+   },
+   "note": "GraphQL, queries only; the key is sent as the authorization header"
+  },
+  "viaf": {
+   "base_url": "https://viaf.org",
+   "path_prefix": "/viaf/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 2592000,
+   "note": "author authority; /viaf/AutoSuggest?query=, /viaf/search?query=<CQL>, /viaf/<id> (a cluster can be 1 MB)"
+  },
+  "internet-archive": {
+   "base_url": "https://archive.org",
+   "path_prefix": [
+    "/advancedsearch.php",
+    "/metadata/"
+   ],
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "search (fl=identifier,title and output=json) and item metadata; no downloads"
+  },
+  "inventaire": {
+   "base_url": "https://inventaire.io",
+   "path_prefix": [
+    "/api/search",
+    "/api/entities"
+   ],
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "community book metadata on Wikidata ids"
+  },
+  "bookbrainz": {
+   "base_url": "https://api.bookbrainz.org",
+   "path_prefix": "/1/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 1.5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "community book metadata; /1/search?q=&type=work"
+  },
+  "librivox": {
+   "base_url": "https://librivox.org",
+   "path_prefix": "/api/feed/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 2
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "note": "public-domain audiobooks; add format=json"
+  },
+  "standard-ebooks-new": {
+   "base_url": "https://standardebooks.org",
+   "path_prefix": "/feeds/atom/new-releases",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 5
+    }
+   ],
+   "cache_ttl_s": 86400,
+   "note": "public Atom feed of the latest releases only"
+  },
+  "standard-ebooks": {
+   "base_url": "https://standardebooks.org",
+   "path_prefix": "/feeds/",
+   "max_concurrency": 1,
+   "limits_source": "politeness interval, no published limit",
+   "limits": [
+    {
+     "unit": "requests",
+     "mode": "interval",
+     "every_s": 5
+    }
+   ],
+   "cache_ttl_s": 604800,
+   "key_required": true,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Basic ",
+    "env": [
+     "STANDARD_EBOOKS_BASIC"
+    ]
+   },
+   "note": "full OPDS catalogue, for members of their Patrons Circle only; the variable holds base64('email:')"
+  },
+  "munito-decisions": {
+   "base_url": "https://api.munito.ai",
+   "path_prefix": "/inference/v1/systemone",
+   "timeout_s": 90,
+   "methods": [
+    "POST"
+   ],
+   "key_required": true,
+   "max_concurrency": 2,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Bearer ",
+    "env": [
+     "MUNITO_API_KEY"
+    ]
+   },
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 200,
+     "mode": "rolling",
+     "per": "minute"
+    }
+   ],
+   "limits_source": "docs.munito.ai/rate-limits, read 2026-12-26: 400 a minute and 75,000 input tokens a minute; 200 is our own margin for the token limit; the documentation states no daily limit, but it refused with 'daily free limit reached, resets at 00:00 UTC' after 6,412 calls of about 2,000 characters on 2026-12-26",
+   "note": "Decision model: typed questions about a text, answered with probabilities"
+  },
+  "cloudflare-embeddings": {
+   "base_url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/google",
+   "path_prefix": "/embeddinggemma-2",
+   "methods": [
+    "POST"
+   ],
+   "key_required": true,
+   "max_concurrency": 1,
+   "auth": {
+    "in": "header",
+    "name": "authorization",
+    "prefix": "Bearer ",
+    "env": [
+     "CLOUDFLARE_API_KEY"
+    ]
+   },
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 60,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 10000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "UTC"
+     }
+    }
+   ],
+   "limits_source": "our own ceilings: Cloudflare allows 3000 a minute, but the calls share the 10,000 free neurons a day with its chat models (154 neurons per million tokens, developers.cloudflare.com/workers-ai/platform/pricing, read 2026-12-26; a call with 20 titles is about 400 tokens, so 10,000 calls take 6 % of them)",
+   "note": "Embeddings: texts to vectors of 768 numbers, for comparing meaning across languages"
+  },
+  "gemini-decisions": {
+   "base_url": "https://generativelanguage.googleapis.com",
+   "path_prefix": "/v1beta/decisions",
+   "methods": [
+    "POST"
+   ],
+   "key_required": true,
+   "max_concurrency": 1,
+   "auth": {
+    "in": "header",
+    "name": "x-goog-api-key",
+    "env": [
+     "GOOGLE_API_KEY",
+     "GEMINI_API_KEY"
+    ]
+   },
+   "limits": [
+    {
+     "unit": "requests",
+     "amount": 30,
+     "mode": "rolling",
+     "per": "minute"
+    },
+    {
+     "unit": "requests",
+     "amount": 1000,
+     "mode": "fixed",
+     "per": "day",
+     "reset": {
+      "at": "00:00",
+      "tz": "America/Los_Angeles"
+     }
+    }
+   ],
+   "limits_source": "our own cautious figures: Google states none for this model; no 429 in 90 calls within 5 minutes on 2026-12-26",
+   "note": "Decision model, second opinion"
+  }
+ }
+}
